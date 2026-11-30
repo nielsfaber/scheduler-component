@@ -1,4 +1,5 @@
 """Initialization of Scheduler switch platform."""
+import asyncio
 import copy
 import datetime
 import logging
@@ -125,6 +126,7 @@ class ScheduleEntity(ToggleEntity):
         self.schedule_id = schedule_id
         self.entity_id = entity_id
         self.schedule = None
+        self._added = asyncio.Event()
 
         self._state = None
         self._timer = None
@@ -473,6 +475,21 @@ class ScheduleEntity(ToggleEntity):
         self._timer_handler = TimerHandler(self.hass, self.schedule_id)
         self._action_handler = ActionHandler(self.hass, self.schedule_id)
         _LOGGER.debug("added to hass")
+        self._added.set()
+
+    async def async_wait_until_added(self, timeout: float = 10) -> str | None:
+        """Wait until the entity is added to HA and return its final entity ID."""
+        try:
+            async with asyncio.timeout(timeout):
+                await self._added.wait()
+        except TimeoutError:
+            _LOGGER.warning(
+                "Schedule %s was not added to Home Assistant within %s seconds",
+                self.schedule_id,
+                timeout,
+            )
+            return None
+        return self.entity_id
 
     async def async_turn_off(self):
         """turn off a schedule"""
