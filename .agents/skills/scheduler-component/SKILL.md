@@ -21,9 +21,11 @@ Load and follow this file before touching anything in this repository.
 - Steps in progress: the repository's TODO issue in the issue tracker
   (owned by its creator, never closed). Update it after each completed
   step, not at the end of the session; mark done items as checked.
-  `- [ ] @owner` reserves an item to that owner: an agent must not start
-  a reserved item, nor any item of a TODO issue owned by another user,
-  unless the first line of the issue says "Multi-user TODO list".
+  Only the issue owner can edit the body, so reservations are
+  comments: a comment line `- [ ] Reserved: DESCRIPTION` reserves
+  that item to the comment author. An agent must not start a reserved
+  item, nor any item of a TODO issue owned by another user, unless
+  the first line of the issue says "Multi-user TODO list".
   Anything not yet actionable goes to its own issue.
 - CI: .github/workflows/test.yaml (pytest on every push and pull request);
   pytest configuration in pyproject.toml; local test dependencies in
