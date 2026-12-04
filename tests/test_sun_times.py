@@ -197,7 +197,9 @@ async def test_sun_time_change_rearms_within_window(hass: HomeAssistant) -> None
     """A significant shift of the sun time re-arms the timer, a small one not."""
     await async_start_config_flow(hass)
 
-    now = dt_util.as_local(dt_util.utcnow())
+    # the seconds are dropped so that the small shift below does not
+    # cross a minute boundary: the timer re-arms at minute granularity
+    now = dt_util.as_local(dt_util.utcnow()).replace(second=0, microsecond=0)
     rising = now + datetime.timedelta(hours=2)
     setting = now + datetime.timedelta(hours=10)
     async_set_sun(hass, rising, setting)
