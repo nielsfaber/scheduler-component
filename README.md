@@ -103,6 +103,25 @@ Add a new scheduler entity.
 | `name`        | string | optional          | Friendly name for the schedule entity.                                | The name will also be used for the entity_id of the schedule.<br> Default value is `Schedule #abcdef                     ` where `abcdef`=random generated sequence.                                                                                  |
 
 
+The service can optionally return a response with the ID of the new schedule and the entity ID of its switch, so a script or automation can refer to it later (for example in `scheduler.edit` or `scheduler.remove`):
+
+```yaml
+action: scheduler.add
+data:
+  name: Morning
+  repeat_type: repeat
+  timeslots:
+    - start: "07:00"
+      actions:
+        - service: light.turn_on
+          entity_id: light.kitchen
+response_variable: new_schedule
+# new_schedule: {"schedule_id": "a1b2c3", "entity_id": "switch.schedule_morning"}
+```
+
+The entity ID can differ from the one derived from the name, for example `switch.schedule_morning_2` when `switch.schedule_morning` already exists. Calls without `response_variable` behave as before.
+The REST endpoint `POST /api/scheduler/add` also includes the new `schedule_id` in its response: `{"success": true, "schedule_id": "a1b2c3"}`.
+
 #### scheduler.edit
 Update the configuration of an existing scheduler entity.
 Overwrites the old value. 
