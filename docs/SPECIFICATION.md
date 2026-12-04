@@ -155,8 +155,8 @@ outdated store file must not crash startup.
 The regression test suite must cover, at minimum, one functional test of
 the setup and configuration flow (integration setup, schedule creation,
 entity behaviour, removal: FR-1, FR-2, FR-9), plus critical tests for
-FR-3..FR-11 and the NFRs above. TODO.md carries the current test backlog;
-PLAN.md the phasing.
+FR-3..FR-11 and the NFRs above. The TODO issue in the issue tracker
+  carries the current test backlog; PLAN.md the phasing.
 
 ## Out of scope
 

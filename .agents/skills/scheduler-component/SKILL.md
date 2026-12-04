@@ -2,9 +2,9 @@
 name: scheduler-component
 description: Working conventions for the scheduler-component Home Assistant
   custom component (time-based schedules with a switch entity per schedule).
-  Load before any work on this repository: specification location, TODO.md
-  and PLAN.md discipline, running the test suite, commit and push
-  discipline, issue tracker usage and the definition of done.
+  Load before any work on this repository: specification location, the
+  TODO issue and PLAN.md discipline, running the test suite, commit and
+  push discipline, issue tracker usage and the definition of done.
 ---
 
 # Working conventions for scheduler-component
@@ -18,9 +18,13 @@ Load and follow this file before touching anything in this repository.
   the same commit as the code, with the FR number in the commit message.
 - Plan and phasing: PLAN.md, with a short "Done" paragraph appended under
   each item as it is delivered.
-- Steps in progress only: TODO.md. Update after each completed step, not
-  at the end of the session; purge once done: completed work lives in the
-  git history. Anything not yet actionable goes to the issue tracker.
+- Steps in progress: the repository's TODO issue in the issue tracker
+  (owned by its creator, never closed). Update it after each completed
+  step, not at the end of the session; mark done items as checked.
+  `- [ ] @owner` reserves an item to that owner: an agent must not start
+  a reserved item, nor any item of a TODO issue owned by another user,
+  unless the first line of the issue says "Multi-user TODO list".
+  Anything not yet actionable goes to its own issue.
 - CI: .github/workflows/test.yaml (pytest on every push and pull request);
   pytest configuration in pyproject.toml; local test dependencies in
   requirements_test.txt.
@@ -68,11 +72,12 @@ Load and follow this file before touching anything in this repository.
 
 ## Issues / work items
 
-- Any problem or task not tracked in TODO.md or PLAN.md becomes a GitHub
-  issue with a short factual title and labels (bug, feature, spec, infra,
-  security, question). When picked up, mirror it in TODO.md and reference
-  the issue number in commits. A security finding is an issue with the
-  security label, never a code comment that silently documents a weakness.
+- Any problem or task not tracked in the TODO issue or PLAN.md becomes a
+  GitHub issue with a short factual title and labels (bug, feature,
+  spec, infra, security, question). When picked up, mirror it as an item
+  in the TODO issue and reference the issue number in commits. A
+  security finding is an issue with the security label, never a code
+  comment that silently documents a weakness.
 
 ## Sub-agents
 
@@ -102,10 +107,11 @@ Load and follow this file before touching anything in this repository.
 
 ## Definition of done
 
-- The specification, plan and TODO exist and are committed; the pipeline
-  is green end to end; the work is committed and pushed, TODO purged, the
-  action log entry appended; follow-up work is in TODO.md, PLAN.md or
-  filed as an issue.
+- The specification and plan exist and are committed, and the TODO issue
+  exists in the issue tracker; the pipeline is green end to end; the work
+  is committed and pushed, completed steps checked off in the TODO issue,
+  the action log entry appended; follow-up work is in the TODO issue,
+  PLAN.md or filed as an issue.
 - The tests of the delivered change ran with the task: the new or changed
   behaviour is covered by a test that fails without it, the full local
   test run passes and the CI tests are green. A red or missing test is a

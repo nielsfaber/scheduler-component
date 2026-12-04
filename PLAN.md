@@ -40,5 +40,5 @@ Later / on demand
 
 - Coverage tooling in CI, DST-transition suite, schema fuzzing.
 
-TODO.md holds the concrete steps in progress, including the current test
-backlog for the phases above.
+The TODO issue in the issue tracker holds the concrete steps in
+progress, including the current test backlog for the phases above.
