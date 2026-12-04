@@ -4,4 +4,7 @@ asyncio_default_fixture_loop_scope = "function"
 # Let Home Assistant install its httpx alias before respx is imported.
 addopts = "-p no:respx"
 pythonpath = ["."]
+# Serve the repository root as the Home Assistant configuration directory,
+# so the test instance loads the scheduler integration from custom_components/.
+ha_test_config_dir = "."
 testpaths = ["tests"]
