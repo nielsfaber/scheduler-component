@@ -115,3 +115,10 @@ Load and follow this file before touching anything in this repository.
   failing forbidden case), inputs validated by the schemas, outputs
   escaped. Its findings are a fix or a tracked issue; "it works" is not
   "it is safe".
+
+## References
+
+- references/ha-test-mechanics.md: verified pytest-homeassistant and
+  Home Assistant test-instance mechanics (freezer pattern, entity
+  registry, mock storage, component timer semantics, CI monitoring).
+  Read it before writing or debugging tests in tests/.
