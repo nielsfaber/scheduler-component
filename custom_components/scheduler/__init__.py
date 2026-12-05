@@ -285,6 +285,8 @@ class SchedulerCoordinator(DataUpdateCoordinator):
         schedules = self.hass.data[const.DOMAIN]["schedules"]
         data = []
         for item in schedules.values():
+            if not item.enabled:
+                continue
             config = item.async_get_entity_state()
             data.append(config)
         return data
