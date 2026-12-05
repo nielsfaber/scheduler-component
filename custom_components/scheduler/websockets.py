@@ -90,6 +90,10 @@ def websocket_get_schedule_item(hass, connection, msg):
     """Publish scheduler list data."""
     coordinator = hass.data[const.DOMAIN]["coordinator"]
     item = msg[const.ATTR_SCHEDULE_ID]
+    entity = hass.data[const.DOMAIN]["schedules"].get(item)
+    if entity and not entity.enabled:
+        connection.send_result(msg["id"], None)
+        return
     data = coordinator.async_get_schedule(item)
     connection.send_result(msg["id"], data)
 
