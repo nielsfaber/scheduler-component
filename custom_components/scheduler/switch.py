@@ -29,6 +29,7 @@ from homeassistant.helpers.event import (
 from homeassistant.util import slugify
 from homeassistant.helpers.dispatcher import (
     async_dispatcher_connect,
+    async_dispatcher_send,
 )
 from . import const
 from .store import ScheduleEntry, async_get_registry
@@ -474,6 +475,11 @@ class ScheduleEntity(ToggleEntity):
         self._action_handler = ActionHandler(self.hass, self.schedule_id)
         _LOGGER.debug("added to hass")
 
+        # an entity enabled again is only added after the reload, so the card hears of it here
+        async_dispatcher_send(
+            self.hass, const.EVENT_ITEM_CREATED, store.schedules[self.schedule_id]
+        )
+
     async def async_turn_off(self):
         """turn off a schedule"""
         if self.schedule[const.ATTR_ENABLED]:
@@ -499,6 +505,9 @@ class ScheduleEntity(ToggleEntity):
 
         while len(self._listeners):
             self._listeners.pop()()
+
+        if not self.enabled:
+            async_dispatcher_send(self.hass, const.EVENT_ITEM_REMOVED, self.schedule_id)
 
         await super().async_will_remove_from_hass()
 
