@@ -13,7 +13,16 @@ from homeassistant.const import (
     ATTR_ENTITY_ID,
     ATTR_NAME,
 )
-from homeassistant.core import HomeAssistant, asyncio, CoreState, callback
+from homeassistant.core import (
+    HomeAssistant,
+    asyncio,
+    CoreState,
+    callback,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+)
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.entity_registry import (
@@ -31,7 +40,7 @@ from homeassistant.helpers.event import (
 )
 
 from . import const
-from .store import async_get_registry, replace_entity_id
+from .store import ScheduleEntry, async_get_registry, replace_entity_id
 from .websockets import async_register_websockets
 
 _LOGGER = logging.getLogger(__name__)
@@ -74,15 +83,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
         )
     )
 
-    @callback
-    def service_create_schedule(service):
-        coordinator.async_create_schedule(dict(service.data))
+    async def service_create_schedule(service: ServiceCall) -> ServiceResponse:
+        schedule = coordinator.async_create_schedule(dict(service.data))
+        if not service.return_response:
+            return None
+        if not schedule:
+            raise HomeAssistantError("Schedule could not be created")
+        entity_id = None
+        entity = hass.data[const.DOMAIN]["schedules"].get(schedule.schedule_id)
+        if entity:
+            # the entity ID is final once the entity has been added to HA
+            entity_id = await entity.async_wait_until_added()
+        return {
+            const.ATTR_SCHEDULE_ID: schedule.schedule_id,
+            ATTR_ENTITY_ID: entity_id,
+        }
 
     hass.services.async_register(
         const.DOMAIN,
         const.SERVICE_ADD,
         service_create_schedule,
         schema=const.ADD_SCHEDULE_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
     )
 
     @callback
@@ -292,8 +314,8 @@ class SchedulerCoordinator(DataUpdateCoordinator):
         return data
 
     @callback
-    def async_create_schedule(self, data):
-        """add a new schedule"""
+    def async_create_schedule(self, data) -> ScheduleEntry | None:
+        """add a new schedule, return the created entry (None if not created)"""
         tags = None
         if const.ATTR_TAGS in data:
             tags = data[const.ATTR_TAGS]
@@ -302,6 +324,7 @@ class SchedulerCoordinator(DataUpdateCoordinator):
         if res:
             self.async_assign_tags_to_schedule(res.schedule_id, tags)
             async_dispatcher_send(self.hass, const.EVENT_ITEM_CREATED, res)
+        return res
 
     @callback
     def async_handle_entity_id_change(self, event):

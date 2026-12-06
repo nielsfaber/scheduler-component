@@ -37,8 +37,12 @@ class SchedulesAddView(HomeAssistantView):
         """Handle config update request."""
         hass = request.app["hass"]
         coordinator = hass.data[const.DOMAIN]["coordinator"]
-        coordinator.async_create_schedule(data)
-        return self.json({"success": True})
+        schedule = coordinator.async_create_schedule(data)
+        if not schedule:
+            return self.json({"success": True})
+        return self.json(
+            {"success": True, const.ATTR_SCHEDULE_ID: schedule.schedule_id}
+        )
 
 
 class SchedulesEditView(HomeAssistantView):
