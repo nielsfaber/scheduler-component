@@ -120,7 +120,7 @@ CONDITION_SCHEMA = vol.Schema(
     {
         vol.Required(ATTR_ENTITY_ID): cv.entity_id,
         vol.Required(ATTR_VALUE): vol.Any(int, float, str),
-        vol.Optional(CONF_ATTRIBUTE): cv.string,
+        vol.Optional(CONF_ATTRIBUTE): vol.Any(cv.string, None),
         vol.Required(ATTR_MATCH_TYPE): vol.In(
             [MATCH_TYPE_EQUAL, MATCH_TYPE_UNEQUAL, MATCH_TYPE_BELOW, MATCH_TYPE_ABOVE]
         ),
