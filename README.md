@@ -9,25 +9,45 @@ Any entity in HA can be used for making a scheduler entity, together with any se
 
 ## Installation
 
+<!-- ha-marketplace:exclude-start -->
 ### Step 1: Download files
 
-#### Option 1: Via HACS
+#### Option 1: Via the Marketplace
 
-[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=nielsfaber&repository=scheduler-component&category=integration)
+[![Open your Home Assistant instance and open a repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=nielsfaber&repository=scheduler-component&category=integration)
+
+The button opens this repository in your Home Assistant. On Home Assistant 2026.10 or older it opens HACS instead, if you have it installed.
+
+On Home Assistant 2026.11 and newer:
+1. Go to Settings > Marketplace. The first time, accept the community-content warning ('I understand the risks and agree' > 'Continue').
+2. On the 'Browse' tab, search for "scheduler component" and open it.
+3. Click 'Install', check the version and click 'Install' again.
+4. The integration loads without a restart and its setup opens by itself, so you can skip Step 2 below and finish Step 3 in that setup.
+
+Already installed the scheduler component through HACS? You don't need to do anything. Home Assistant moved it to the Marketplace when you updated to 2026.11, and it keeps receiving updates.
+
+<details>
+<summary>Via HACS (Home Assistant 2026.10 and older)</summary>
 
 Make sure you have HACS installed. If you don't, run `wget -O - https://get.hacs.xyz | bash -` in HA.  
-Choose Integrations under HACS. Click the '+' button on the bottom of the page, search for "scheduler component", choose it, and click install in HACS.
+Open HACS, search for "scheduler component", open it, and click 'Download'.
+
+</details>
 
 #### Option 2: Manual
 Clone this repository or download the source code as a zip file and add/merge the `custom_components/` folder with its contents in your configuration directory.
+A manual installation does not get update notifications.
 
 
 ### Step 2: Restart HA
-In order for the newly added integration to be loaded, HA needs to be restarted.
+In order for the newly added integration to be loaded, HA needs to be restarted. This is not needed when you installed through the Marketplace.
+<!-- ha-marketplace:exclude-end -->
 
 ### Step 3: Add integration to HA (<--- this is a step that a lot of people forget)
-In HA, go to Configuration > Integrations.
-In the bottom right corner, click on the big button with a '+'.
+[![Open your Home Assistant instance and start setting up a new integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=scheduler)
+
+In HA, go to Settings > Devices & services.
+In the bottom right corner, click on 'Add integration'.
 
 If the component is properly installed, you should be able to find 'Scheduler' in the list. You might need to clear you browser cache for the integration to show up.
 
@@ -40,7 +60,9 @@ Follow instructions on [Lovelace scheduler card](https://github.com/nielsfaber/s
 
 ## Updating
 1. Update the files:
-   - Using HACS:
+   - Using the Marketplace:
+   New versions appear under Settings -> Updates. Select the update and install it from there.
+   - Using HACS (Home Assistant 2026.10 and older):
    In the HACS panel, there should be an notification when a new version is available. Follow the instructions within HACS to update the installation files.
    - Manually:
    Download the [latest release](https://github.com/nielsfaber/scheduler-component/releases/latest) as a zip file and extract it into the custom_components folder in your HA installation, overwriting the previous installation.
@@ -52,10 +74,12 @@ In HA, go to Configuration -> Integrations. In the Scheduler integration card, y
 ## Uninstalling
 
 1. Remove scheduler from HA:
-In HA go to Configuration -> Integrations. Find the card for scheduler integration, click the button with the 3 dots, and click 'Delete'.
+In HA go to Settings -> Devices & services. Find the card for scheduler integration, click the button with the 3 dots, and click 'Delete'.
 2. Remove the files:
-- When installed with HACS:
-In the HACS panel go to integrations and look for Scheduler component. Click the button with the 3 dots and click 'Uninstall'.
+- When installed with the Marketplace:
+After step 1, Home Assistant asks whether to also uninstall it. Click 'Uninstall'. You can also go to Settings -> Marketplace, open Scheduler component, click the button with the 3 dots and click 'Uninstall'. If it is still set up, the Marketplace offers 'Delete and uninstall', which does steps 1 and 2 in one go.
+- When installed with HACS (Home Assistant 2026.10 and older):
+In HACS, open Scheduler component. Click the button with the 3 dots and click 'Remove'.
 - When installed manually:
 In the custom_components directory, remove the 'scheduler' folder.
 3. Restart HA to make all traces of the component disappear.
