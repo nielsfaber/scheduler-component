@@ -134,17 +134,7 @@ class ScheduleEntity(ToggleEntity):
         self._init = True
         self._tags = []
 
-        self._listeners = [
-            async_dispatcher_connect(
-                self.hass, const.EVENT_ITEM_UPDATED, self.async_item_updated
-            ),
-            async_dispatcher_connect(
-                self.hass, const.EVENT_TIMER_UPDATED, self.async_timer_updated
-            ),
-            async_dispatcher_connect(
-                self.hass, const.EVENT_TIMER_FINISHED, self.async_timer_finished
-            ),
-        ]
+        self._listeners = []
 
     @callback
     async def async_item_updated(self, id: str):
@@ -472,6 +462,20 @@ class ScheduleEntity(ToggleEntity):
 
         self._timer_handler = TimerHandler(self.hass, self.schedule_id)
         self._action_handler = ActionHandler(self.hass, self.schedule_id)
+
+        # Home Assistant re-adds the same instance when the entity_id is renamed,
+        # so the listeners are connected here instead of in __init__.
+        self._listeners = [
+            async_dispatcher_connect(
+                self.hass, const.EVENT_ITEM_UPDATED, self.async_item_updated
+            ),
+            async_dispatcher_connect(
+                self.hass, const.EVENT_TIMER_UPDATED, self.async_timer_updated
+            ),
+            async_dispatcher_connect(
+                self.hass, const.EVENT_TIMER_FINISHED, self.async_timer_finished
+            ),
+        ]
         _LOGGER.debug("added to hass")
 
     async def async_turn_off(self):
