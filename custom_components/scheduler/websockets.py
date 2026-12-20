@@ -1,3 +1,4 @@
+import functools
 import logging
 
 import voluptuous as vol
@@ -6,12 +7,29 @@ from homeassistant.components import websocket_api
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.http.data_validator import RequestDataValidator
 from homeassistant.core import callback
+from homeassistant.exceptions import Unauthorized
 from homeassistant.components.websocket_api import decorators, async_register_command
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from . import const
 from .store import ScheduleEntry
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def require_admin_if_configured(func):
+    """Refuse non-admin users when the admin-only option is on."""
+
+    @functools.wraps(func)
+    async def with_admin_check(self, request, *args, **kwargs):
+        hass = request.app["hass"]
+        if hass.data[const.DOMAIN].get(const.CONF_ADMIN_ONLY) and not request[
+            "hass_user"
+        ].is_admin:
+            raise Unauthorized()
+        return await func(self, request, *args, **kwargs)
+
+    return with_admin_check
+
 
 class SchedulesListView(HomeAssistantView):
     """Login to Home Assistant cloud."""
@@ -32,6 +50,7 @@ class SchedulesAddView(HomeAssistantView):
     url = "/api/{}/add".format(const.DOMAIN)
     name = "api:{}:add".format(const.DOMAIN)
 
+    @require_admin_if_configured
     @RequestDataValidator(const.ADD_SCHEDULE_SCHEMA)
     async def post(self, request, data):
         """Handle config update request."""
@@ -47,6 +66,7 @@ class SchedulesEditView(HomeAssistantView):
     url = "/api/{}/edit".format(const.DOMAIN)
     name = "api:{}:edit".format(const.DOMAIN)
 
+    @require_admin_if_configured
     @RequestDataValidator(
         const.EDIT_SCHEDULE_SCHEMA.extend(
             {vol.Required(const.ATTR_SCHEDULE_ID): cv.string}
@@ -68,6 +88,7 @@ class SchedulesRemoveView(HomeAssistantView):
     url = "/api/{}/remove".format(const.DOMAIN)
     name = "api:{}:remove".format(const.DOMAIN)
 
+    @require_admin_if_configured
     @RequestDataValidator(vol.Schema({vol.Required(const.ATTR_SCHEDULE_ID): cv.string}))
     async def post(self, request, data):
         """Handle config update request."""

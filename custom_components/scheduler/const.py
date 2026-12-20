@@ -19,6 +19,8 @@ VERSION = "3.3.9"
 
 DOMAIN = "scheduler"
 
+CONF_ADMIN_ONLY = "admin_only"
+
 SUN_ENTITY = "sun.sun"
 
 DAY_TYPE_DAILY = "daily"
