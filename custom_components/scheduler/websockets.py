@@ -3,7 +3,7 @@ import logging
 import voluptuous as vol
 from homeassistant.helpers import config_validation as cv
 from homeassistant.components import websocket_api
-from homeassistant.components.http import HomeAssistantView
+from homeassistant.components.http import HomeAssistantView, require_admin
 from homeassistant.components.http.data_validator import RequestDataValidator
 from homeassistant.core import callback
 from homeassistant.components.websocket_api import decorators, async_register_command
@@ -32,6 +32,7 @@ class SchedulesAddView(HomeAssistantView):
     url = "/api/{}/add".format(const.DOMAIN)
     name = "api:{}:add".format(const.DOMAIN)
 
+    @require_admin
     @RequestDataValidator(const.ADD_SCHEDULE_SCHEMA)
     async def post(self, request, data):
         """Handle config update request."""
@@ -47,6 +48,7 @@ class SchedulesEditView(HomeAssistantView):
     url = "/api/{}/edit".format(const.DOMAIN)
     name = "api:{}:edit".format(const.DOMAIN)
 
+    @require_admin
     @RequestDataValidator(
         const.EDIT_SCHEDULE_SCHEMA.extend(
             {vol.Required(const.ATTR_SCHEDULE_ID): cv.string}
@@ -68,6 +70,7 @@ class SchedulesRemoveView(HomeAssistantView):
     url = "/api/{}/remove".format(const.DOMAIN)
     name = "api:{}:remove".format(const.DOMAIN)
 
+    @require_admin
     @RequestDataValidator(vol.Schema({vol.Required(const.ATTR_SCHEDULE_ID): cv.string}))
     async def post(self, request, data):
         """Handle config update request."""

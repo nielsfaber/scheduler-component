@@ -16,6 +16,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant, asyncio, CoreState, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.helpers.entity_registry import (
     EVENT_ENTITY_REGISTRY_UPDATED,
     async_get as get_entity_registry,
@@ -78,7 +79,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
     def service_create_schedule(service):
         coordinator.async_create_schedule(dict(service.data))
 
-    hass.services.async_register(
+    async_register_admin_service(
+        hass,
         const.DOMAIN,
         const.SERVICE_ADD,
         service_create_schedule,
@@ -101,7 +103,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
             del data[const.ATTR_ENTITY_ID]
             coordinator.async_edit_schedule(match, data)
 
-    hass.services.async_register(
+    async_register_admin_service(
+        hass,
         const.DOMAIN,
         const.SERVICE_EDIT,
         async_service_edit_schedule,
@@ -122,7 +125,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
         else:
             coordinator.async_delete_schedule(match)
 
-    hass.services.async_register(
+    async_register_admin_service(
+        hass,
         const.DOMAIN,
         const.SERVICE_REMOVE,
         async_service_remove_schedule,
@@ -150,7 +154,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                 data[ATTR_NAME] = service.data[ATTR_NAME].strip()
             coordinator.async_create_schedule(data)
 
-    hass.services.async_register(
+    async_register_admin_service(
+        hass,
         const.DOMAIN,
         const.SERVICE_COPY,
         service_copy_schedule,
