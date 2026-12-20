@@ -1,0 +1,20 @@
+{
+  "config": {
+    "abort": {
+      "single_instance_allowed": "Only a single instance of Scheduler is allowed."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Scheduler options",
+        "data": {
+          "admin_only": "Only admins may create, edit, copy or remove schedules"
+        },
+        "data_description": {
+          "admin_only": "When on, users who are not administrators can still see and switch schedules on or off, but cannot create, edit, copy or remove them."
+        }
+      }
+    }
+  }
+}

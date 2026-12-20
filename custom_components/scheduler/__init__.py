@@ -60,7 +60,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
     )
 
     hass.data.setdefault(const.DOMAIN, {})
-    hass.data[const.DOMAIN] = {"coordinator": coordinator, "schedules": {}}
+    admin_only = entry.options.get(const.CONF_ADMIN_ONLY, False)
+    hass.data[const.DOMAIN] = {
+        "coordinator": coordinator,
+        "schedules": {},
+        const.CONF_ADMIN_ONLY: admin_only,
+    }
 
     if entry.unique_id is None:
         hass.config_entries.async_update_entry(entry, unique_id=coordinator.id)
@@ -75,13 +80,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
         )
     )
 
+    entry.async_on_unload(entry.add_update_listener(async_update_options))
+
+    def register_change_service(service, handler, schema):
+        """Register a service that changes schedules, admin-only if so configured."""
+        if admin_only:
+            async_register_admin_service(
+                hass, const.DOMAIN, service, handler, schema=schema
+            )
+        else:
+            hass.services.async_register(const.DOMAIN, service, handler, schema=schema)
+
     @callback
     def service_create_schedule(service):
         coordinator.async_create_schedule(dict(service.data))
 
-    async_register_admin_service(
-        hass,
-        const.DOMAIN,
+    register_change_service(
         const.SERVICE_ADD,
         service_create_schedule,
         schema=const.ADD_SCHEDULE_SCHEMA,
@@ -103,9 +117,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
             del data[const.ATTR_ENTITY_ID]
             coordinator.async_edit_schedule(match, data)
 
-    async_register_admin_service(
-        hass,
-        const.DOMAIN,
+    register_change_service(
         const.SERVICE_EDIT,
         async_service_edit_schedule,
         schema=const.EDIT_SCHEDULE_SCHEMA.extend(
@@ -125,9 +137,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
         else:
             coordinator.async_delete_schedule(match)
 
-    async_register_admin_service(
-        hass,
-        const.DOMAIN,
+    register_change_service(
         const.SERVICE_REMOVE,
         async_service_remove_schedule,
         schema=vol.Schema({vol.Required(ATTR_ENTITY_ID): cv.string}),
@@ -154,9 +164,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                 data[ATTR_NAME] = service.data[ATTR_NAME].strip()
             coordinator.async_create_schedule(data)
 
-    async_register_admin_service(
-        hass,
-        const.DOMAIN,
+    register_change_service(
         const.SERVICE_COPY,
         service_copy_schedule,
         schema=vol.Schema(
@@ -196,6 +204,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
     )
 
     return True
+
+async def async_update_options(hass, entry: ConfigEntry):
+    """Reload the integration when its options change."""
+    await hass.config_entries.async_reload(entry.entry_id)
+
 
 async def async_migrate_entry(hass, config_entry: ConfigEntry):
     """Migrate old entry."""

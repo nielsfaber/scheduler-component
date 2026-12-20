@@ -1,7 +1,8 @@
-"""Only admin users may add, edit, copy or remove schedules.
+"""The admin-only option for adding, editing, copying and removing schedules.
 
-A schedule can run any action on any entity, so letting a non-admin user
-create one would let them run actions they are otherwise kept from.
+Off by default, so non-admin users can manage schedules. When it is on, a
+non-admin user cannot create a schedule that runs actions they are otherwise
+kept from.
 """
 
 from unittest.mock import MagicMock, patch
@@ -26,24 +27,40 @@ SCHEDULE = {
     "repeat_type": "repeat",
 }
 
+VIEWS = [SchedulesAddView, SchedulesEditView, SchedulesRemoveView]
 
-@pytest.mark.parametrize(
-    "view", [SchedulesAddView, SchedulesEditView, SchedulesRemoveView]
-)
-async def test_views_reject_non_admin(view, hass_read_only_user):
-    """The HTTP views refuse non-admin users before touching any data."""
+
+def _request(hass, user):
     request = MagicMock()
-    request.__getitem__.side_effect = {"hass_user": hass_read_only_user}.__getitem__
+    request.app = {"hass": hass}
+    request.__getitem__.side_effect = {"hass_user": user}.__getitem__
+    return request
+
+
+@pytest.mark.parametrize("view", VIEWS)
+async def test_views_reject_non_admin_when_admin_only(view, hass, hass_read_only_user):
+    """With the option on, the HTTP views refuse non-admin users."""
+    hass.data[const.DOMAIN] = {const.CONF_ADMIN_ONLY: True}
 
     with pytest.raises(Unauthorized):
+        await view().post(_request(hass, hass_read_only_user))
+
+
+@pytest.mark.parametrize("view", VIEWS)
+async def test_views_allow_non_admin_by_default(view, hass, hass_read_only_user):
+    """With the option off, the admin check lets non-admin users through."""
+    hass.data[const.DOMAIN] = {const.CONF_ADMIN_ONLY: False}
+    request = _request(hass, hass_read_only_user)
+    # Past the admin check, the data validator reads the body: reaching it
+    # shows the user was let through.
+    request.json.side_effect = RuntimeError("reached validator")
+
+    with pytest.raises(RuntimeError, match="reached validator"):
         await view().post(request)
 
 
-async def test_add_service_requires_admin(
-    hass, hass_admin_user, hass_read_only_user
-):
-    """scheduler.add refuses non-admin users but still works for admins."""
-    entry = MockConfigEntry(domain=const.DOMAIN)
+async def _setup(hass, options):
+    entry = MockConfigEntry(domain=const.DOMAIN, options=options)
     entry.add_to_hass(hass)
     coordinator = MagicMock(id="scheduler")
     with patch(
@@ -57,22 +74,48 @@ async def test_add_service_requires_admin(
         hass.config_entries, "async_forward_entry_setups"
     ):
         assert await async_setup_entry(hass, entry)
+    return coordinator
 
-    with pytest.raises(Unauthorized):
-        await hass.services.async_call(
-            const.DOMAIN,
-            const.SERVICE_ADD,
-            SCHEDULE,
-            blocking=True,
-            context=Context(user_id=hass_read_only_user.id),
-        )
-    coordinator.async_create_schedule.assert_not_called()
 
+async def _add(hass, user):
     await hass.services.async_call(
         const.DOMAIN,
         const.SERVICE_ADD,
         SCHEDULE,
         blocking=True,
-        context=Context(user_id=hass_admin_user.id),
+        context=Context(user_id=user.id),
     )
+
+
+async def test_add_service_allows_non_admin_by_default(hass, hass_read_only_user):
+    """Without the option, scheduler.add works for non-admin users."""
+    coordinator = await _setup(hass, {})
+
+    await _add(hass, hass_read_only_user)
+    coordinator.async_create_schedule.assert_called_once()
+
+
+async def test_services_require_admin_when_admin_only(
+    hass, hass_admin_user, hass_read_only_user
+):
+    """With the option on, the change services refuse non-admin users."""
+    coordinator = await _setup(hass, {const.CONF_ADMIN_ONLY: True})
+
+    for service, data in (
+        (const.SERVICE_ADD, SCHEDULE),
+        (const.SERVICE_EDIT, {"entity_id": "switch.schedule_x", **SCHEDULE}),
+        (const.SERVICE_REMOVE, {"entity_id": "switch.schedule_x"}),
+        (const.SERVICE_COPY, {"entity_id": "switch.schedule_x"}),
+    ):
+        with pytest.raises(Unauthorized):
+            await hass.services.async_call(
+                const.DOMAIN,
+                service,
+                data,
+                blocking=True,
+                context=Context(user_id=hass_read_only_user.id),
+            )
+    coordinator.async_create_schedule.assert_not_called()
+
+    await _add(hass, hass_admin_user)
     coordinator.async_create_schedule.assert_called_once()
