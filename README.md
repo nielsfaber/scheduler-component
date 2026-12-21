@@ -175,13 +175,26 @@ To guarantee compatibility with the scheduler-card, the following conditions nee
 ### Condition
 
 A condition is used for defining a rule that needs to be validated, before the scheduled action(s) may be executed.
-Conditions are currently limited to checking the state of entities.
+Conditions can check the state of entities, or the time relative to sunrise/sunset.
 
 | Name         | Type   | Optional/required | Description                           | Remarks                                                                                                                                                                                                                                                                                                          |
 | ------------ | ------ | ----------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `entity_id`  | string | required          | Entity to which the condition applies | e.g. `binary_sensor.my_window`                                                                                                                                                                                                                                                                                   |
 | `value`      | string | required          | Value to compare the entity state to  | e.g. `on`                                                                                                                                                                                                                                                                                                        |
-| `match_type` | string | required          | Logic to apply for the comparison     | Valid values are: <ul><li>`is`: entity state must match `value`</li><li>`not`: entity state must not match `value`</li><li>`below`: entity state must be below `value` (applicable to numerical values only)</li><li>`above`: entity state must be above `value` (applicable to numerical values only)</li></ul> |
+| `match_type` | string | required          | Logic to apply for the comparison     | Valid values are: <ul><li>`is`: entity state must match `value`</li><li>`not`: entity state must not match `value`</li><li>`below`: entity state must be below `value` (applicable to numerical values only)</li><li>`above`: entity state must be above `value` (applicable to numerical values only)</li><li>`before_sunrise` / `after_sunrise` / `before_sunset` / `after_sunset`: current time must be at least `value` before/after today's sunrise/sunset (see below)</li></ul> |
+
+#### Sun-relative conditions
+
+With a sun-relative `match_type`, `entity_id` must be `sun.sun` and `value` is a configurable offset from sunrise/sunset, chosen per condition: any non-negative amount, either as minutes (e.g. `16`) or as a time offset (e.g. `"00:16"`). The condition passes when the current time is at least that offset before/after today's sunrise/sunset (exactly at the offset it passes).
+
+For example, to only execute a schedule at 06:00 when sunrise is still at least 16 minutes away:
+
+```yaml
+conditions:
+  - entity_id: sun.sun
+    match_type: before_sunrise
+    value: "00:16"
+```
 
 ### Action
 

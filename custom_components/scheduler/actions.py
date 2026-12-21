@@ -1,3 +1,4 @@
+import datetime
 import logging
 
 from homeassistant.core import (
@@ -19,6 +20,8 @@ from homeassistant.const import (
     CONF_STATE,
     CONF_ACTION,
     ATTR_NAME,
+    SUN_EVENT_SUNRISE,
+    SUN_EVENT_SUNSET,
 )
 from homeassistant.components.climate import (
     SERVICE_SET_TEMPERATURE,
@@ -33,11 +36,13 @@ from homeassistant.helpers.event import (
     async_track_state_change_event,
     async_call_later,
 )
-from homeassistant.helpers.service import async_call_from_config
 from homeassistant.helpers.dispatcher import (
     async_dispatcher_connect,
     async_dispatcher_send,
 )
+from homeassistant.helpers.service import async_call_from_config
+from homeassistant.helpers.sun import get_astral_event_date
+import homeassistant.util.dt as dt_util
 
 from . import const
 from .store import ScheduleEntry
@@ -171,11 +176,54 @@ def action_is_available(hass: HomeAssistant, action: str):
     return hass.services.has_service(domain, domain_service)
 
 
-def validate_condition(hass: HomeAssistant, condition: dict, *args):
+def validate_sun_condition(
+    hass: HomeAssistant, condition: dict, now: datetime.datetime = None
+):
+    """Validate a sun-relative condition against the current time.
+
+    The condition value is a user-configurable offset from sunrise/sunset
+    (any amount, e.g. 0, 5, 16 or 45 minutes, or "00:16"). The condition
+    passes when the current time is at least that offset before/after
+    today's sunrise/sunset; exactly at the offset it passes.
+    """
+    offset = const.parse_sun_offset(condition[const.ATTR_VALUE])
+    if offset is None:
+        return False
+
+    if now is None:
+        now = dt_util.as_local(dt_util.utcnow())
+
+    match_type = condition[const.ATTR_MATCH_TYPE]
+    event = (
+        SUN_EVENT_SUNRISE
+        if match_type
+        in [const.MATCH_TYPE_BEFORE_SUNRISE, const.MATCH_TYPE_AFTER_SUNRISE]
+        else SUN_EVENT_SUNSET
+    )
+    # today's event, so an already passed sunrise does not roll over
+    # to tomorrow's (which would wrongly pass a before_sunrise check)
+    event_time = get_astral_event_date(hass, event, now.date())
+    if event_time is None:
+        return False
+    event_time = dt_util.as_local(event_time)
+
+    if match_type in [
+        const.MATCH_TYPE_BEFORE_SUNRISE,
+        const.MATCH_TYPE_BEFORE_SUNSET,
+    ]:
+        return event_time - now >= offset
+    else:
+        return now - event_time >= offset
+
+
+def validate_condition(hass: HomeAssistant, condition: dict, *args, now=None):
     """Validate a condition against the current state"""
 
     if not entity_is_available(hass, condition[ATTR_ENTITY_ID], True):
         return False
+
+    if condition[const.ATTR_MATCH_TYPE] in const.SUN_MATCH_TYPES:
+        return validate_sun_condition(hass, condition, now)
 
     state = hass.states.get(condition[ATTR_ENTITY_ID])
 
