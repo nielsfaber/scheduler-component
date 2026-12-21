@@ -1,4 +1,6 @@
 """Store constants."""
+import datetime
+
 import voluptuous as vol
 import re
 import homeassistant.util.dt as dt_util
@@ -37,6 +39,18 @@ MATCH_TYPE_EQUAL = "is"
 MATCH_TYPE_UNEQUAL = "not"
 MATCH_TYPE_BELOW = "below"
 MATCH_TYPE_ABOVE = "above"
+# sun-relative conditions: the condition value is a user-configurable offset
+# (e.g. "00:16" or 16 minutes) from sunrise/sunset, not a fixed amount
+MATCH_TYPE_BEFORE_SUNRISE = "before_sunrise"
+MATCH_TYPE_AFTER_SUNRISE = "after_sunrise"
+MATCH_TYPE_BEFORE_SUNSET = "before_sunset"
+MATCH_TYPE_AFTER_SUNSET = "after_sunset"
+SUN_MATCH_TYPES = [
+    MATCH_TYPE_BEFORE_SUNRISE,
+    MATCH_TYPE_AFTER_SUNRISE,
+    MATCH_TYPE_BEFORE_SUNSET,
+    MATCH_TYPE_AFTER_SUNSET,
+]
 
 ATTR_TRACK_CONDITIONS = "track_conditions"
 
@@ -116,16 +130,65 @@ def validate_date(value: str) -> str:
         return date.strftime("%Y-%m-%d")
 
 
-CONDITION_SCHEMA = vol.Schema(
+def parse_sun_offset(value):
+    """Parse the configurable offset of a sun-relative condition.
+
+    The offset is chosen by the user per condition and may be any
+    non-negative amount: a number is interpreted as minutes (e.g. 16),
+    a string as a time offset (e.g. "00:16" or "01:30:00").
+    Returns a timedelta, or None if the value cannot be parsed.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        if value < 0:
+            return None
+        return datetime.timedelta(minutes=value)
+    if isinstance(value, str):
+        offset = dt_util.parse_time(value)
+        if offset is None:
+            return None
+        return datetime.timedelta(
+            hours=offset.hour, minutes=offset.minute, seconds=offset.second
+        )
+    return None
+
+
+_CONDITION_SCHEMA = vol.Schema(
     {
         vol.Required(ATTR_ENTITY_ID): cv.entity_id,
         vol.Required(ATTR_VALUE): vol.Any(int, float, str),
         vol.Optional(CONF_ATTRIBUTE): cv.string,
         vol.Required(ATTR_MATCH_TYPE): vol.In(
-            [MATCH_TYPE_EQUAL, MATCH_TYPE_UNEQUAL, MATCH_TYPE_BELOW, MATCH_TYPE_ABOVE]
+            [
+                MATCH_TYPE_EQUAL,
+                MATCH_TYPE_UNEQUAL,
+                MATCH_TYPE_BELOW,
+                MATCH_TYPE_ABOVE,
+            ]
+            + SUN_MATCH_TYPES
         ),
     }
 )
+
+
+def validate_condition(value):
+    """Validate a condition, including sun-relative conditions."""
+    condition = _CONDITION_SCHEMA(value)
+    if condition[ATTR_MATCH_TYPE] in SUN_MATCH_TYPES:
+        if condition[ATTR_ENTITY_ID] != SUN_ENTITY:
+            raise vol.Invalid(
+                "Sun-relative conditions require entity_id {}".format(SUN_ENTITY)
+            )
+        if parse_sun_offset(condition[ATTR_VALUE]) is None:
+            raise vol.Invalid(
+                "Invalid sun offset entered: {} (use minutes, e.g. 16, "
+                'or a time offset, e.g. "00:16")'.format(condition[ATTR_VALUE])
+            )
+    return condition
+
+
+CONDITION_SCHEMA = validate_condition
 
 ACTION_SCHEMA = vol.Schema(
     {
