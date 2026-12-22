@@ -20,6 +20,7 @@ from homeassistant.helpers.dispatcher import (
     async_dispatcher_connect,
     async_dispatcher_send,
 )
+from homeassistant.helpers.sun import get_astral_event_date
 
 
 from . import const
@@ -27,8 +28,6 @@ from .store import async_get_registry
 
 _LOGGER = logging.getLogger(__name__)
 
-ATTR_NEXT_RISING = "next_rising"
-ATTR_NEXT_SETTING = "next_setting"
 ATTR_WORKDAYS = "workdays"
 
 
@@ -336,46 +335,15 @@ class TimerHandler:
             )
         else:
             # relative to sunrise/sunset
-            sun = self.hass.states.get(const.SUN_ENTITY)
-            if not sun:
+            if not self.hass.states.get(const.SUN_ENTITY):
                 return None
-            ts = None
-            if (
-                res.group(1) == const.SUN_EVENT_SUNRISE
-                and ATTR_NEXT_RISING in sun.attributes
-            ):
-                ts = dt_util.parse_datetime(sun.attributes[ATTR_NEXT_RISING])
-            elif (
-                res.group(1) == const.SUN_EVENT_SUNSET
-                and ATTR_NEXT_SETTING in sun.attributes
-            ):
-                ts = dt_util.parse_datetime(sun.attributes[ATTR_NEXT_SETTING])
+            ts = self.calculate_sun_timestamp(res, now.date())
+            if ts is None or ts < now:
+                ts = self.calculate_sun_timestamp(
+                    res, now.date() + datetime.timedelta(days=1)
+                )
             if not ts:
                 return None
-            ts = dt_util.as_local(ts)
-            ts = ts.replace(second=0)
-            time_sun = datetime.timedelta(
-                hours=ts.hour, minutes=ts.minute, seconds=ts.second
-            )
-            offset = dt_util.parse_time(res.group(3))
-            offset = datetime.timedelta(
-                hours=offset.hour, minutes=offset.minute, seconds=offset.second
-            )
-            if res.group(2) == "-":
-                if (time_sun - offset).total_seconds() >= 0:
-                    ts = ts - offset
-                else:
-                    # prevent offset to shift the time past the extends of the day
-                    ts = ts.replace(hour=0, minute=0, second=0)
-            else:
-                if (time_sun + offset).total_seconds() <= 86340:
-                    ts = ts + offset
-                else:
-                    # prevent offset to shift the time past the extends of the day
-                    ts = ts.replace(hour=23, minute=59, second=0)
-            ts = dt_util.find_next_time_expression_time(
-                now, [ts.second], [ts.minute], [ts.hour]
-            )
 
         time_delta = datetime.timedelta(seconds=1)
 
@@ -415,6 +383,36 @@ class TimerHandler:
         return self.calculate_timestamp(
             time_str, next_day, iteration + 1, reverse_direction
         )
+
+    def calculate_sun_timestamp(
+        self, res, date: datetime.date
+    ) -> datetime.datetime | None:
+        """calculate the time of a sun event with offset on a given date"""
+        ts = get_astral_event_date(self.hass, res.group(1), date)
+        if not ts:
+            # the sun event does not occur on this date
+            return None
+        ts = dt_util.as_local(ts).replace(second=0, microsecond=0)
+        time_sun = datetime.timedelta(
+            hours=ts.hour, minutes=ts.minute, seconds=ts.second
+        )
+        offset = dt_util.parse_time(res.group(3))
+        offset = datetime.timedelta(
+            hours=offset.hour, minutes=offset.minute, seconds=offset.second
+        )
+        if res.group(2) == "-":
+            if (time_sun - offset).total_seconds() >= 0:
+                ts = ts - offset
+            else:
+                # prevent offset to shift the time past the extends of the day
+                ts = ts.replace(hour=0, minute=0, second=0)
+        else:
+            if (time_sun + offset).total_seconds() <= 86340:
+                ts = ts + offset
+            else:
+                # prevent offset to shift the time past the extends of the day
+                ts = ts.replace(hour=23, minute=59, second=0)
+        return ts
 
     def next_timeslot(self):
         """calculate the closest timeslot from now"""
