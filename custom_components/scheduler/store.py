@@ -101,7 +101,7 @@ def replace_entity_id(timeslots: list, old_entity_id: str, new_entity_id: str) -
         item
         for timeslot in timeslots
         for item in timeslot[const.ATTR_ACTIONS] + timeslot[CONF_CONDITIONS]
-        if item[ATTR_ENTITY_ID] == old_entity_id
+        if item.get(ATTR_ENTITY_ID) == old_entity_id
     ]
     for reference in references:
         reference[ATTR_ENTITY_ID] = new_entity_id
