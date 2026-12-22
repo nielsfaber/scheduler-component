@@ -194,13 +194,14 @@ timeslots:
 ### Condition
 
 A condition is used for defining a rule that needs to be validated, before the scheduled action(s) may be executed.
-Conditions can check the state of entities, the time relative to sunrise/sunset, the current time of day, or the current date within an annually recurring range.
+Conditions can check the state (or an attribute) of entities, whether a numerical state/attribute is within a configurable range, the time relative to sunrise/sunset, the current time of day, or the current date within an annually recurring range.
 
 | Name         | Type   | Optional/required | Description                           | Remarks                                                                                                                                                                                                                                                                                                          |
 | ------------ | ------ | ----------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `entity_id`  | string | required, except for time-of-day and date-range conditions (see below) | Entity to which the condition applies | e.g. `binary_sensor.my_window`                                                                                                                                                                                                                                                                                   |
+| `attribute`  | string | optional          | Attribute of the entity to compare instead of its state | e.g. `current_temperature`. Omit it (or use `state`, as the card stores) to compare the entity state itself. A missing attribute never passes. Not used by sun/time/date-range conditions. |
 | `value`      | string | required          | Value to compare the entity state to  | e.g. `on`                                                                                                                                                                                                                                                                                                        |
-| `match_type` | string | required          | Logic to apply for the comparison     | Valid values are: <ul><li>`is`: entity state must match `value`</li><li>`not`: entity state must not match `value`</li><li>`below`: entity state must be below `value` (applicable to numerical values only)</li><li>`above`: entity state must be above `value` (applicable to numerical values only)</li><li>`before_sunrise` / `after_sunrise` / `before_sunset` / `after_sunset`: current time must be at least `value` before/after today's sunrise/sunset (see below)</li><li>`before_time` / `after_time`: current local time must be before / at or after `value`, a time of day (see below)</li><li>`in_date_range`: current local date must be within `value`, an annually recurring `MM-DD..MM-DD` range (see below)</li></ul> |
+| `match_type` | string | required          | Logic to apply for the comparison     | Valid values are: <ul><li>`is`: entity state must match `value`</li><li>`not`: entity state must not match `value`</li><li>`below`: entity state must be below `value` (applicable to numerical values only)</li><li>`above`: entity state must be above `value` (applicable to numerical values only)</li><li>`before_sunrise` / `after_sunrise` / `before_sunset` / `after_sunset`: current time must be at least `value` before/after today's sunrise/sunset (see below)</li><li>`before_time` / `after_time`: current local time must be before / at or after `value`, a time of day (see below)</li><li>`between`: entity state/attribute must be within `value`, a `min..max` range, both bounds inclusive (applicable to numerical values only, see below)</li><li>`not_between`: entity state/attribute must be below the `min` or above the `max` of `value` (applicable to numerical values only, see below)</li><li>`in_date_range`: current local date must be within `value`, an annually recurring `MM-DD..MM-DD` range (see below)</li></ul> |
 
 #### Sun-relative conditions
 
@@ -241,6 +242,22 @@ For example, to only execute a schedule during the Christmas period every year:
 conditions:
   - match_type: in_date_range
     value: "12-01..01-06"
+```
+
+#### Numeric-range conditions
+
+With a `between` or `not_between` `match_type`, `value` is a configurable range of numbers, chosen per condition, in `"min..max"` format (e.g. `"18..22"`), the same single-string shape as the date-range value. Negatives and decimals are supported (e.g. `"-5.5..2.5"`); values are normalized when stored (e.g. `"18.0 .. 22.50"` becomes `"18..22.5"`). Both bounds are **inclusive** for `between`, so `"20..20"` matches exactly 20; `not_between` is the complement and passes strictly below `min` or strictly above `max`. Unlike date ranges there is no wrap-around: `min` must not be greater than `max`, and an inverted range such as `"22..18"` is rejected instead of being silently swapped.
+
+The range is compared against the entity state, or against the configured `attribute` if one is set (see the `attribute` field above; this also applies to `is`/`not`/`below`/`above`). If the entity is `unavailable`/`unknown`, the attribute does not exist, or the state/attribute is not a finite number, the condition does not pass — for `not_between` as well, so it never passes just because the value could not be read. With `track_conditions`, a change of the configured attribute re-evaluates the condition even when the entity state itself does not change.
+
+For example, to only execute a schedule while the living-room temperature is between 18 and 22 degrees:
+
+```yaml
+conditions:
+  - entity_id: climate.living_room
+    attribute: current_temperature
+    match_type: between
+    value: "18..22"
 ```
 
 **Note on `track_conditions`:** re-evaluation is triggered by state changes of the condition/action entities. A time-of-day condition has no entity, so crossing the configured time does not by itself re-trigger a postponed schedule; the condition is re-checked when another tracked entity changes, or at the next scheduled timeslot. The same applies to date-range conditions when the date enters/leaves the configured range, and to sun-relative conditions beyond `sun.sun` state changes.

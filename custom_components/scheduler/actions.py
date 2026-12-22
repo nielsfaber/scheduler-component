@@ -1,5 +1,6 @@
 import datetime
 import logging
+import math
 
 from homeassistant.core import (
     Context,
@@ -277,6 +278,55 @@ def validate_date_range_condition(condition: dict, now: datetime.datetime = None
     return today >= start or today <= end
 
 
+def condition_actual_value(state, condition: dict):
+    """Value a condition compares against: state or one attribute.
+
+    The card stores attribute "state" for plain state conditions, and
+    conditions created through the service may omit it; both mean the
+    entity state itself. Any other attribute name means that
+    attribute of the entity (e.g. "current_temperature" of a climate
+    entity). A missing attribute yields None, which never passes.
+    """
+    if state is None:
+        return None
+    attribute = condition.get(CONF_ATTRIBUTE)
+    if not attribute or attribute == "state":
+        return state.state
+    if not isinstance(attribute, str):
+        return None
+    return state.attributes.get(attribute)
+
+
+def validate_numeric_range_condition(condition: dict, actual):
+    """Validate a numeric-range condition against an actual value.
+
+    The condition value is a user-configurable "min..max" range,
+    chosen per condition. "between" passes when min <= actual <= max
+    (both bounds inclusive, so equal bounds match exactly that
+    value); "not_between" is its complement and passes strictly
+    below min or strictly above max. Anything that is not a finite
+    number -- a non-numeric or boolean state/attribute, a missing
+    attribute, an unparsable or inverted stored range -- fails
+    closed for both match types, so "not_between" never passes just
+    because the value could not be read.
+    """
+    parsed = const.parse_numeric_range_value(condition[const.ATTR_VALUE])
+    if parsed is None:
+        return False
+    if isinstance(actual, bool) or actual is None:
+        return False
+    try:
+        actual = float(actual)
+    except (ValueError, TypeError):
+        return False
+    if not math.isfinite(actual):
+        return False
+    lower, upper = parsed
+    if condition[const.ATTR_MATCH_TYPE] == const.MATCH_TYPE_BETWEEN:
+        return lower <= actual <= upper
+    return actual < lower or actual > upper
+
+
 def validate_condition(hass: HomeAssistant, condition: dict, *args, now=None):
     """Validate a condition against the current state"""
 
@@ -288,18 +338,34 @@ def validate_condition(hass: HomeAssistant, condition: dict, *args, now=None):
         # date-range conditions have no entity either
         return validate_date_range_condition(condition, now)
 
-    if not entity_is_available(hass, condition[ATTR_ENTITY_ID], True):
+    entity_id = condition.get(ATTR_ENTITY_ID)
+    if not entity_id:
+        return False
+
+    # condition entities must have a known state (see
+    # entity_is_available); "unknown"/"unavailable" fail closed,
+    # also for not_between / not
+    if not entity_is_available(hass, entity_id):
         return False
 
     if condition[const.ATTR_MATCH_TYPE] in const.SUN_MATCH_TYPES:
         return validate_sun_condition(hass, condition, now)
 
-    state = hass.states.get(condition[ATTR_ENTITY_ID])
+    state = hass.states.get(entity_id)
 
     required = condition[const.ATTR_VALUE]
-    actual = state.state if state else None
-    if len(args):
-        actual = args[0]
+    # args[0] overrides the actual value when re-evaluating a state
+    # change (old vs new); it is the state or attribute value of the
+    # respective state object, see condition_actual_value
+    actual = args[0] if len(args) else condition_actual_value(state, condition)
+
+    if condition[const.ATTR_MATCH_TYPE] in const.NUMERIC_RANGE_MATCH_TYPES:
+        return validate_numeric_range_condition(condition, actual)
+
+    if actual is None:
+        # e.g. the configured attribute does not exist: fail closed
+        # instead of comparing against the string "none"
+        return False
 
     if (
         condition[const.ATTR_MATCH_TYPE]
@@ -310,7 +376,10 @@ def validate_condition(hass: HomeAssistant, condition: dict, *args, now=None):
         and isinstance(required, str)
     ):
         # parse condition as numeric if should be smaller or larger than X
-        required = float(required)
+        try:
+            required = float(required)
+        except ValueError:
+            return False
 
     if isinstance(required, int):
         try:
@@ -539,12 +608,21 @@ class ActionQueue:
         async def async_entity_changed(event):
             """check if actions can be processed"""
             entity = event.data["entity_id"]
-            old_state = event.data["old_state"].state if event.data["old_state"] else None
-            new_state = event.data["new_state"].state if event.data["new_state"] else None
+            old_state_obj = event.data["old_state"]
+            new_state_obj = event.data["new_state"]
+            old_state = old_state_obj.state if old_state_obj else None
+            new_state = new_state_obj.state if new_state_obj else None
 
             if old_state == new_state:
-                # no change
-                return
+                # no state change; an attribute-only change can still
+                # flip a condition that reads an attribute
+                if not any(
+                    condition_actual_value(old_state_obj, item)
+                    != condition_actual_value(new_state_obj, item)
+                    for item in self._conditions
+                    if item.get(ATTR_ENTITY_ID) == entity
+                ):
+                    return
 
             if self.queue_busy:
                 return
@@ -562,7 +640,12 @@ class ActionQueue:
             ):
                 conditions = list(filter(lambda e: e.get(ATTR_ENTITY_ID) == entity, self._conditions))
                 if all([
-                    validate_condition(self.hass, item, old_state) == validate_condition(self.hass, item, new_state)
+                    validate_condition(
+                        self.hass, item, condition_actual_value(old_state_obj, item)
+                    )
+                    == validate_condition(
+                        self.hass, item, condition_actual_value(new_state_obj, item)
+                    )
                     for item in conditions
                 ]):
                     # ignore if state change has no effect on condition rules

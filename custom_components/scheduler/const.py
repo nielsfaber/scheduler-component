@@ -1,5 +1,6 @@
 """Store constants."""
 import datetime
+import math
 
 import voluptuous as vol
 import re
@@ -39,6 +40,21 @@ MATCH_TYPE_EQUAL = "is"
 MATCH_TYPE_UNEQUAL = "not"
 MATCH_TYPE_BELOW = "below"
 MATCH_TYPE_ABOVE = "above"
+# numeric-range conditions: the condition value is a user-configurable
+# "min..max" range (e.g. "18..22", "-5.5..2.5"), chosen per condition,
+# like the "MM-DD..MM-DD" value of date-range conditions. A single
+# string value reuses the existing value schema (int/float/str) and
+# storage, so no new fields are needed. Both bounds are inclusive for
+# "between"; "not_between" is its complement (strictly below min or
+# strictly above max). Unlike date ranges there is no wrap-around:
+# min must not exceed max, and an inverted range is rejected instead
+# of being silently swapped.
+MATCH_TYPE_BETWEEN = "between"
+MATCH_TYPE_NOT_BETWEEN = "not_between"
+NUMERIC_RANGE_MATCH_TYPES = [
+    MATCH_TYPE_BETWEEN,
+    MATCH_TYPE_NOT_BETWEEN,
+]
 # sun-relative conditions: the condition value is a user-configurable offset
 # (e.g. "00:16" or 16 minutes) from sunrise/sunset, not a fixed amount
 MATCH_TYPE_BEFORE_SUNRISE = "before_sunrise"
@@ -252,6 +268,65 @@ def format_date_range_value(value):
     )
 
 
+_NumericBoundPattern = (
+    r"[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
+)
+
+NumericRangeValuePattern = re.compile(
+    r"^\s*({0})\s*\.\.\s*({0})\s*$".format(_NumericBoundPattern)
+)
+
+
+def parse_numeric_range_value(value):
+    """Parse the configurable range of a numeric-range condition.
+
+    The bounds are chosen by the user per condition and must be a
+    "min..max" string (e.g. "18..22"). Negatives and decimals are
+    supported (e.g. "-5.5..2.5"), as are a leading "+" and exponent
+    notation; surrounding whitespace is ignored. Both bounds are
+    inclusive. Returns a (min, max) tuple of floats, or None if the
+    value cannot be parsed, is not finite, or min exceeds max (an
+    inverted range is invalid, it is never silently swapped; unlike
+    date ranges there is no wrap-around). Equal bounds are valid and
+    match exactly that value.
+    """
+    if not isinstance(value, str):
+        return None
+    res = NumericRangeValuePattern.match(value)
+    if not res:
+        return None
+    lower = float(res.group(1))
+    upper = float(res.group(2))
+    if not (math.isfinite(lower) and math.isfinite(upper)):
+        return None
+    if lower > upper:
+        return None
+    return (lower, upper)
+
+
+def _format_numeric_bound(value):
+    if value == 0:
+        # also normalizes "-0" to "0"
+        return "0"
+    if value.is_integer() and abs(value) < 1e16:
+        return str(int(value))
+    # repr round-trips through parse_numeric_range_value, including
+    # exponent notation for very small/large bounds
+    return repr(value)
+
+
+def format_numeric_range_value(value):
+    """Normalize a parsed numeric range to "min..max".
+
+    Integral bounds lose their fraction ("18.0..22.50" becomes
+    "18..22.5") and a leading "+" is dropped.
+    """
+    lower, upper = value
+    return "{}..{}".format(
+        _format_numeric_bound(lower), _format_numeric_bound(upper)
+    )
+
+
 _CONDITION_SCHEMA = vol.Schema(
     {
         # entity_id is only required for entity/sun conditions; it is
@@ -269,6 +344,7 @@ _CONDITION_SCHEMA = vol.Schema(
                 MATCH_TYPE_BELOW,
                 MATCH_TYPE_ABOVE,
             ]
+            + NUMERIC_RANGE_MATCH_TYPES
             + SUN_MATCH_TYPES
             + ENTITYLESS_MATCH_TYPES
         ),
@@ -314,6 +390,17 @@ def validate_condition(value):
         return condition
     if ATTR_ENTITY_ID not in condition:
         raise vol.Invalid("entity_id is required for this condition")
+    if condition[ATTR_MATCH_TYPE] in NUMERIC_RANGE_MATCH_TYPES:
+        parsed = parse_numeric_range_value(condition[ATTR_VALUE])
+        if parsed is None:
+            raise vol.Invalid(
+                'Invalid numeric range entered: {} (use "min..max" '
+                'with min not greater than max, e.g. "18..22")'.format(
+                    condition[ATTR_VALUE]
+                )
+            )
+        condition[ATTR_VALUE] = format_numeric_range_value(parsed)
+        return condition
     if condition[ATTR_MATCH_TYPE] in SUN_MATCH_TYPES:
         if condition[ATTR_ENTITY_ID] != SUN_ENTITY:
             raise vol.Invalid(
