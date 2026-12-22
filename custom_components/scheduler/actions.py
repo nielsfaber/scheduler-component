@@ -1,3 +1,4 @@
+import datetime
 import logging
 
 from homeassistant.core import (
@@ -19,6 +20,8 @@ from homeassistant.const import (
     CONF_STATE,
     CONF_ACTION,
     ATTR_NAME,
+    SUN_EVENT_SUNRISE,
+    SUN_EVENT_SUNSET,
 )
 from homeassistant.components.climate import (
     SERVICE_SET_TEMPERATURE,
@@ -33,11 +36,13 @@ from homeassistant.helpers.event import (
     async_track_state_change_event,
     async_call_later,
 )
-from homeassistant.helpers.service import async_call_from_config
 from homeassistant.helpers.dispatcher import (
     async_dispatcher_connect,
     async_dispatcher_send,
 )
+from homeassistant.helpers.service import async_call_from_config
+from homeassistant.helpers.sun import get_astral_event_date
+import homeassistant.util.dt as dt_util
 
 from . import const
 from .store import ScheduleEntry
@@ -171,11 +176,123 @@ def action_is_available(hass: HomeAssistant, action: str):
     return hass.services.has_service(domain, domain_service)
 
 
-def validate_condition(hass: HomeAssistant, condition: dict, *args):
+def validate_sun_condition(
+    hass: HomeAssistant, condition: dict, now: datetime.datetime = None
+):
+    """Validate a sun-relative condition against the current time.
+
+    The condition value is a user-configurable offset from sunrise/sunset
+    (any amount, e.g. 0, 5, 16 or 45 minutes, or "00:16"). The condition
+    passes when the current time is at least that offset before/after
+    today's sunrise/sunset; exactly at the offset it passes.
+    """
+    offset = const.parse_sun_offset(condition[const.ATTR_VALUE])
+    if offset is None:
+        return False
+
+    if now is None:
+        now = dt_util.as_local(dt_util.utcnow())
+
+    match_type = condition[const.ATTR_MATCH_TYPE]
+    event = (
+        SUN_EVENT_SUNRISE
+        if match_type
+        in [const.MATCH_TYPE_BEFORE_SUNRISE, const.MATCH_TYPE_AFTER_SUNRISE]
+        else SUN_EVENT_SUNSET
+    )
+    # today's event, so an already passed sunrise does not roll over
+    # to tomorrow's (which would wrongly pass a before_sunrise check)
+    event_time = get_astral_event_date(hass, event, now.date())
+    if event_time is None:
+        return False
+    event_time = dt_util.as_local(event_time)
+
+    if match_type in [
+        const.MATCH_TYPE_BEFORE_SUNRISE,
+        const.MATCH_TYPE_BEFORE_SUNSET,
+    ]:
+        return event_time - now >= offset
+    else:
+        return now - event_time >= offset
+
+
+def validate_time_condition(condition: dict, now: datetime.datetime = None):
+    """Validate a time-of-day condition against the current local time.
+
+    The condition value is a user-configurable local time ("HH:MM" or
+    "HH:MM:SS"), chosen per condition. Semantics are complementary, like
+    Home Assistant's own time condition: "after_time" passes at and after
+    the configured time (exactly at the time it passes), "before_time"
+    passes strictly before it (exactly at the time it does not pass), so
+    at any moment exactly one of the two passes. There is no wrap-around
+    across midnight: "before_time 00:00" never passes and
+    "after_time 00:00" always passes; combine conditions with
+    condition_type "or" for a window spanning midnight.
+    """
+    target = const.parse_time_value(condition[const.ATTR_VALUE])
+    if target is None:
+        return False
+
+    if now is None:
+        now = dt_util.as_local(dt_util.utcnow())
+    else:
+        now = dt_util.as_local(now)
+
+    if condition[const.ATTR_MATCH_TYPE] == const.MATCH_TYPE_BEFORE_TIME:
+        return now.time() < target
+    else:
+        return now.time() >= target
+
+
+def validate_date_range_condition(condition: dict, now: datetime.datetime = None):
+    """Validate a date-range condition against the current local date.
+
+    The condition value is a user-configurable annually recurring
+    "MM-DD..MM-DD" range, chosen per condition. Both bounds are
+    inclusive. A start after the end (e.g. "12-01..01-06") wraps
+    across the new year: the condition passes from the start through
+    Dec 31 and from Jan 1 through the end. This is a yearly
+    recurrence, unlike the schedule start_date/end_date which are
+    absolute dates.
+
+    Month-days are compared as (month, day) tuples, which defines
+    Feb 29 in non-leap years: a range starting "02-29" effectively
+    starts Mar 1, a range ending "02-29" effectively ends Feb 28,
+    and "02-29..02-29" only passes in leap years. An unparsable
+    stored value fails closed.
+    """
+    parsed = const.parse_date_range_value(condition[const.ATTR_VALUE])
+    if parsed is None:
+        return False
+    start, end = parsed
+
+    if now is None:
+        now = dt_util.as_local(dt_util.utcnow())
+    else:
+        now = dt_util.as_local(now)
+    today = (now.month, now.day)
+
+    if start <= end:
+        return start <= today <= end
+    return today >= start or today <= end
+
+
+def validate_condition(hass: HomeAssistant, condition: dict, *args, now=None):
     """Validate a condition against the current state"""
+
+    if condition[const.ATTR_MATCH_TYPE] in const.TIME_MATCH_TYPES:
+        # time conditions have no entity, so no availability check
+        return validate_time_condition(condition, now)
+
+    if condition[const.ATTR_MATCH_TYPE] in const.DATE_RANGE_MATCH_TYPES:
+        # date-range conditions have no entity either
+        return validate_date_range_condition(condition, now)
 
     if not entity_is_available(hass, condition[ATTR_ENTITY_ID], True):
         return False
+
+    if condition[const.ATTR_MATCH_TYPE] in const.SUN_MATCH_TYPES:
+        return validate_sun_condition(hass, condition, now)
 
     state = hass.states.get(condition[ATTR_ENTITY_ID])
 
@@ -399,7 +516,7 @@ class ActionQueue:
 
         for condition in conditions:
             if (
-                ATTR_ENTITY_ID in condition
+                condition.get(ATTR_ENTITY_ID)
                 and condition[ATTR_ENTITY_ID] not in self._condition_entities
             ):
                 self._condition_entities.append(condition[ATTR_ENTITY_ID])
@@ -443,7 +560,7 @@ class ActionQueue:
                 and old_state not in [STATE_UNAVAILABLE, STATE_UNKNOWN]
                 and new_state not in [STATE_UNAVAILABLE, STATE_UNKNOWN]
             ):
-                conditions = list(filter(lambda e: e[ATTR_ENTITY_ID] == entity, self._conditions))
+                conditions = list(filter(lambda e: e.get(ATTR_ENTITY_ID) == entity, self._conditions))
                 if all([
                     validate_condition(self.hass, item, old_state) == validate_condition(self.hass, item, new_state)
                     for item in conditions
