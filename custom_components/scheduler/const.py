@@ -61,6 +61,18 @@ TIME_MATCH_TYPES = [
     MATCH_TYPE_BEFORE_TIME,
     MATCH_TYPE_AFTER_TIME,
 ]
+# date-range conditions: the condition value is a user-configurable
+# annually recurring range of month-days, "MM-DD..MM-DD" (e.g.
+# "12-01..01-06" spans the new year). Like time-of-day conditions there
+# is no entity to compare against, so entity_id is omitted. This is
+# different from the schedule start_date/end_date, which are absolute
+# dates bounding the whole schedule.
+MATCH_TYPE_IN_DATE_RANGE = "in_date_range"
+DATE_RANGE_MATCH_TYPES = [
+    MATCH_TYPE_IN_DATE_RANGE,
+]
+# match types whose condition has no entity_id
+ENTITYLESS_MATCH_TYPES = TIME_MATCH_TYPES + DATE_RANGE_MATCH_TYPES
 
 ATTR_TRACK_CONDITIONS = "track_conditions"
 
@@ -193,12 +205,60 @@ def format_time_value(value):
     return value.strftime("%H:%M")
 
 
+DateRangeValuePattern = re.compile(
+    r"^([0-9]{1,2})-([0-9]{1,2})\.\.([0-9]{1,2})-([0-9]{1,2})$"
+)
+
+
+def _is_valid_month_day(month, day):
+    # validate against a leap year so "02-29" is a valid month-day;
+    # how it behaves in non-leap years is defined by the comparison
+    # in actions.validate_date_range_condition
+    try:
+        datetime.date(2000, month, day)
+    except ValueError:
+        return False
+    return True
+
+
+def parse_date_range_value(value):
+    """Parse the configurable range of a date-range condition.
+
+    The range is chosen by the user per condition and must be an
+    annually recurring "MM-DD..MM-DD" range (single-digit month/day
+    are also accepted). Both bounds are inclusive; a start after the
+    end (e.g. "12-01..01-06") wraps across the new year. Returns a
+    ((start_month, start_day), (end_month, end_day)) tuple, or None
+    if the value cannot be parsed or a month-day does not exist
+    (e.g. "02-30" or "04-31"; "02-29" is valid).
+    """
+    if not isinstance(value, str):
+        return None
+    res = DateRangeValuePattern.match(value.strip())
+    if not res:
+        return None
+    start = (int(res.group(1)), int(res.group(2)))
+    end = (int(res.group(3)), int(res.group(4)))
+    if not _is_valid_month_day(*start) or not _is_valid_month_day(*end):
+        return None
+    return (start, end)
+
+
+def format_date_range_value(value):
+    """Normalize a parsed date range to "MM-DD..MM-DD"."""
+    (start_month, start_day), (end_month, end_day) = value
+    return "{:02d}-{:02d}..{:02d}-{:02d}".format(
+        start_month, start_day, end_month, end_day
+    )
+
+
 _CONDITION_SCHEMA = vol.Schema(
     {
         # entity_id is only required for entity/sun conditions; it is
-        # omitted for time-of-day conditions. None is accepted (and
-        # stripped in validate_condition) because stored conditions are
-        # returned to the card with entity_id/attribute set to None.
+        # omitted for time-of-day and date-range conditions. None is
+        # accepted (and stripped in validate_condition) because stored
+        # conditions are returned to the card with entity_id/attribute
+        # set to None.
         vol.Optional(ATTR_ENTITY_ID): vol.Any(None, cv.entity_id),
         vol.Required(ATTR_VALUE): vol.Any(int, float, str),
         vol.Optional(CONF_ATTRIBUTE): vol.Any(None, cv.string),
@@ -210,14 +270,14 @@ _CONDITION_SCHEMA = vol.Schema(
                 MATCH_TYPE_ABOVE,
             ]
             + SUN_MATCH_TYPES
-            + TIME_MATCH_TYPES
+            + ENTITYLESS_MATCH_TYPES
         ),
     }
 )
 
 
 def validate_condition(value):
-    """Validate a condition, including sun-relative and time conditions."""
+    """Validate a condition, including sun, time and date-range ones."""
     condition = _CONDITION_SCHEMA(value)
     # strip None placeholders coming from stored conditions
     condition = {k: v for k, v in condition.items() if v is not None}
@@ -235,6 +295,21 @@ def validate_condition(value):
                 )
             )
         condition[ATTR_VALUE] = format_time_value(parsed)
+        condition.pop(CONF_ATTRIBUTE, None)
+        return condition
+    if condition[ATTR_MATCH_TYPE] in DATE_RANGE_MATCH_TYPES:
+        if ATTR_ENTITY_ID in condition:
+            raise vol.Invalid(
+                "Date-range conditions do not take an entity_id, "
+                'omit it and set value to a "MM-DD..MM-DD" range'
+            )
+        parsed = parse_date_range_value(condition[ATTR_VALUE])
+        if parsed is None:
+            raise vol.Invalid(
+                'Invalid date range entered: {} (use "MM-DD..MM-DD", '
+                'e.g. "12-01..01-06")'.format(condition[ATTR_VALUE])
+            )
+        condition[ATTR_VALUE] = format_date_range_value(parsed)
         condition.pop(CONF_ATTRIBUTE, None)
         return condition
     if ATTR_ENTITY_ID not in condition:

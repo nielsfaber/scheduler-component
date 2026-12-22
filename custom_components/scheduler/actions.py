@@ -244,12 +244,49 @@ def validate_time_condition(condition: dict, now: datetime.datetime = None):
         return now.time() >= target
 
 
+def validate_date_range_condition(condition: dict, now: datetime.datetime = None):
+    """Validate a date-range condition against the current local date.
+
+    The condition value is a user-configurable annually recurring
+    "MM-DD..MM-DD" range, chosen per condition. Both bounds are
+    inclusive. A start after the end (e.g. "12-01..01-06") wraps
+    across the new year: the condition passes from the start through
+    Dec 31 and from Jan 1 through the end. This is a yearly
+    recurrence, unlike the schedule start_date/end_date which are
+    absolute dates.
+
+    Month-days are compared as (month, day) tuples, which defines
+    Feb 29 in non-leap years: a range starting "02-29" effectively
+    starts Mar 1, a range ending "02-29" effectively ends Feb 28,
+    and "02-29..02-29" only passes in leap years. An unparsable
+    stored value fails closed.
+    """
+    parsed = const.parse_date_range_value(condition[const.ATTR_VALUE])
+    if parsed is None:
+        return False
+    start, end = parsed
+
+    if now is None:
+        now = dt_util.as_local(dt_util.utcnow())
+    else:
+        now = dt_util.as_local(now)
+    today = (now.month, now.day)
+
+    if start <= end:
+        return start <= today <= end
+    return today >= start or today <= end
+
+
 def validate_condition(hass: HomeAssistant, condition: dict, *args, now=None):
     """Validate a condition against the current state"""
 
     if condition[const.ATTR_MATCH_TYPE] in const.TIME_MATCH_TYPES:
         # time conditions have no entity, so no availability check
         return validate_time_condition(condition, now)
+
+    if condition[const.ATTR_MATCH_TYPE] in const.DATE_RANGE_MATCH_TYPES:
+        # date-range conditions have no entity either
+        return validate_date_range_condition(condition, now)
 
     if not entity_is_available(hass, condition[ATTR_ENTITY_ID], True):
         return False

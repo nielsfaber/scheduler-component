@@ -175,13 +175,13 @@ To guarantee compatibility with the scheduler-card, the following conditions nee
 ### Condition
 
 A condition is used for defining a rule that needs to be validated, before the scheduled action(s) may be executed.
-Conditions can check the state of entities, the time relative to sunrise/sunset, or the current time of day.
+Conditions can check the state of entities, the time relative to sunrise/sunset, the current time of day, or the current date within an annually recurring range.
 
 | Name         | Type   | Optional/required | Description                           | Remarks                                                                                                                                                                                                                                                                                                          |
 | ------------ | ------ | ----------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `entity_id`  | string | required, except for time-of-day conditions (see below) | Entity to which the condition applies | e.g. `binary_sensor.my_window`                                                                                                                                                                                                                                                                                   |
+| `entity_id`  | string | required, except for time-of-day and date-range conditions (see below) | Entity to which the condition applies | e.g. `binary_sensor.my_window`                                                                                                                                                                                                                                                                                   |
 | `value`      | string | required          | Value to compare the entity state to  | e.g. `on`                                                                                                                                                                                                                                                                                                        |
-| `match_type` | string | required          | Logic to apply for the comparison     | Valid values are: <ul><li>`is`: entity state must match `value`</li><li>`not`: entity state must not match `value`</li><li>`below`: entity state must be below `value` (applicable to numerical values only)</li><li>`above`: entity state must be above `value` (applicable to numerical values only)</li><li>`before_sunrise` / `after_sunrise` / `before_sunset` / `after_sunset`: current time must be at least `value` before/after today's sunrise/sunset (see below)</li><li>`before_time` / `after_time`: current local time must be before / at or after `value`, a time of day (see below)</li></ul> |
+| `match_type` | string | required          | Logic to apply for the comparison     | Valid values are: <ul><li>`is`: entity state must match `value`</li><li>`not`: entity state must not match `value`</li><li>`below`: entity state must be below `value` (applicable to numerical values only)</li><li>`above`: entity state must be above `value` (applicable to numerical values only)</li><li>`before_sunrise` / `after_sunrise` / `before_sunset` / `after_sunset`: current time must be at least `value` before/after today's sunrise/sunset (see below)</li><li>`before_time` / `after_time`: current local time must be before / at or after `value`, a time of day (see below)</li><li>`in_date_range`: current local date must be within `value`, an annually recurring `MM-DD..MM-DD` range (see below)</li></ul> |
 
 #### Sun-relative conditions
 
@@ -210,7 +210,21 @@ conditions:
     value: "07:30"
 ```
 
-**Note on `track_conditions`:** re-evaluation is triggered by state changes of the condition/action entities. A time-of-day condition has no entity, so crossing the configured time does not by itself re-trigger a postponed schedule; the condition is re-checked when another tracked entity changes, or at the next scheduled timeslot. The same applies to sun-relative conditions beyond `sun.sun` state changes.
+#### Date-range conditions
+
+With an `in_date_range` `match_type`, `value` is a configurable annually recurring range of month-days, chosen per condition, in `"MM-DD..MM-DD"` format (e.g. `"06-01..08-31"`). Both bounds are inclusive. A start after the end wraps across the new year, so `"12-01..01-06"` passes from Dec 1 through Jan 6 every year. Like time-of-day conditions there is no entity to compare against, so `entity_id` is omitted for these conditions instead of pointing at a placeholder entity; providing an `entity_id` is rejected. Month-days that do not exist (e.g. `"02-30"`, `"04-31"`) are rejected; `"02-29"` is valid and in non-leap years a range starting `"02-29"` effectively starts Mar 1, a range ending `"02-29"` effectively ends Feb 28, and `"02-29..02-29"` only passes in leap years.
+
+This is a yearly recurrence, unlike the schedule `start_date`/`end_date`, which are absolute dates bounding the whole schedule. Combine both if a schedule should only run in a given period of specific years.
+
+For example, to only execute a schedule during the Christmas period every year:
+
+```yaml
+conditions:
+  - match_type: in_date_range
+    value: "12-01..01-06"
+```
+
+**Note on `track_conditions`:** re-evaluation is triggered by state changes of the condition/action entities. A time-of-day condition has no entity, so crossing the configured time does not by itself re-trigger a postponed schedule; the condition is re-checked when another tracked entity changes, or at the next scheduled timeslot. The same applies to date-range conditions when the date enters/leaves the configured range, and to sun-relative conditions beyond `sun.sun` state changes.
 
 ### Action
 
