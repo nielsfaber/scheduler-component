@@ -1,4 +1,6 @@
+import datetime
 import logging
+import math
 
 from homeassistant.core import (
     Context,
@@ -19,6 +21,8 @@ from homeassistant.const import (
     CONF_STATE,
     CONF_ACTION,
     ATTR_NAME,
+    SUN_EVENT_SUNRISE,
+    SUN_EVENT_SUNSET,
 )
 from homeassistant.components.climate import (
     SERVICE_SET_TEMPERATURE,
@@ -33,11 +37,13 @@ from homeassistant.helpers.event import (
     async_track_state_change_event,
     async_call_later,
 )
-from homeassistant.helpers.service import async_call_from_config
 from homeassistant.helpers.dispatcher import (
     async_dispatcher_connect,
     async_dispatcher_send,
 )
+from homeassistant.helpers.service import async_call_from_config
+from homeassistant.helpers.sun import get_astral_event_date
+import homeassistant.util.dt as dt_util
 
 from . import const
 from .store import ScheduleEntry
@@ -171,18 +177,195 @@ def action_is_available(hass: HomeAssistant, action: str):
     return hass.services.has_service(domain, domain_service)
 
 
-def validate_condition(hass: HomeAssistant, condition: dict, *args):
-    """Validate a condition against the current state"""
+def validate_sun_condition(
+    hass: HomeAssistant, condition: dict, now: datetime.datetime = None
+):
+    """Validate a sun-relative condition against the current time.
 
-    if not entity_is_available(hass, condition[ATTR_ENTITY_ID], True):
+    The condition value is a user-configurable offset from sunrise/sunset
+    (any amount, e.g. 0, 5, 16 or 45 minutes, or "00:16"). The condition
+    passes when the current time is at least that offset before/after
+    today's sunrise/sunset; exactly at the offset it passes.
+    """
+    offset = const.parse_sun_offset(condition[const.ATTR_VALUE])
+    if offset is None:
         return False
 
-    state = hass.states.get(condition[ATTR_ENTITY_ID])
+    if now is None:
+        now = dt_util.as_local(dt_util.utcnow())
+
+    match_type = condition[const.ATTR_MATCH_TYPE]
+    event = (
+        SUN_EVENT_SUNRISE
+        if match_type
+        in [const.MATCH_TYPE_BEFORE_SUNRISE, const.MATCH_TYPE_AFTER_SUNRISE]
+        else SUN_EVENT_SUNSET
+    )
+    # today's event, so an already passed sunrise does not roll over
+    # to tomorrow's (which would wrongly pass a before_sunrise check)
+    event_time = get_astral_event_date(hass, event, now.date())
+    if event_time is None:
+        return False
+    event_time = dt_util.as_local(event_time)
+
+    if match_type in [
+        const.MATCH_TYPE_BEFORE_SUNRISE,
+        const.MATCH_TYPE_BEFORE_SUNSET,
+    ]:
+        return event_time - now >= offset
+    else:
+        return now - event_time >= offset
+
+
+def validate_time_condition(condition: dict, now: datetime.datetime = None):
+    """Validate a time-of-day condition against the current local time.
+
+    The condition value is a user-configurable local time ("HH:MM" or
+    "HH:MM:SS"), chosen per condition. Semantics are complementary, like
+    Home Assistant's own time condition: "after_time" passes at and after
+    the configured time (exactly at the time it passes), "before_time"
+    passes strictly before it (exactly at the time it does not pass), so
+    at any moment exactly one of the two passes. There is no wrap-around
+    across midnight: "before_time 00:00" never passes and
+    "after_time 00:00" always passes; combine conditions with
+    condition_type "or" for a window spanning midnight.
+    """
+    target = const.parse_time_value(condition[const.ATTR_VALUE])
+    if target is None:
+        return False
+
+    if now is None:
+        now = dt_util.as_local(dt_util.utcnow())
+    else:
+        now = dt_util.as_local(now)
+
+    if condition[const.ATTR_MATCH_TYPE] == const.MATCH_TYPE_BEFORE_TIME:
+        return now.time() < target
+    else:
+        return now.time() >= target
+
+
+def validate_date_range_condition(condition: dict, now: datetime.datetime = None):
+    """Validate a date-range condition against the current local date.
+
+    The condition value is a user-configurable annually recurring
+    "MM-DD..MM-DD" range, chosen per condition. Both bounds are
+    inclusive. A start after the end (e.g. "12-01..01-06") wraps
+    across the new year: the condition passes from the start through
+    Dec 31 and from Jan 1 through the end. This is a yearly
+    recurrence, unlike the schedule start_date/end_date which are
+    absolute dates.
+
+    Month-days are compared as (month, day) tuples, which defines
+    Feb 29 in non-leap years: a range starting "02-29" effectively
+    starts Mar 1, a range ending "02-29" effectively ends Feb 28,
+    and "02-29..02-29" only passes in leap years. An unparsable
+    stored value fails closed.
+    """
+    parsed = const.parse_date_range_value(condition[const.ATTR_VALUE])
+    if parsed is None:
+        return False
+    start, end = parsed
+
+    if now is None:
+        now = dt_util.as_local(dt_util.utcnow())
+    else:
+        now = dt_util.as_local(now)
+    today = (now.month, now.day)
+
+    if start <= end:
+        return start <= today <= end
+    return today >= start or today <= end
+
+
+def condition_actual_value(state, condition: dict):
+    """Value a condition compares against: state or one attribute.
+
+    The card stores attribute "state" for plain state conditions, and
+    conditions created through the service may omit it; both mean the
+    entity state itself. Any other attribute name means that
+    attribute of the entity (e.g. "current_temperature" of a climate
+    entity). A missing attribute yields None, which never passes.
+    """
+    if state is None:
+        return None
+    attribute = condition.get(CONF_ATTRIBUTE)
+    if not attribute or attribute == "state":
+        return state.state
+    if not isinstance(attribute, str):
+        return None
+    return state.attributes.get(attribute)
+
+
+def validate_numeric_range_condition(condition: dict, actual):
+    """Validate a numeric-range condition against an actual value.
+
+    The condition value is a user-configurable "min..max" range,
+    chosen per condition. "between" passes when min <= actual <= max
+    (both bounds inclusive, so equal bounds match exactly that
+    value); "not_between" is its complement and passes strictly
+    below min or strictly above max. Anything that is not a finite
+    number -- a non-numeric or boolean state/attribute, a missing
+    attribute, an unparsable or inverted stored range -- fails
+    closed for both match types, so "not_between" never passes just
+    because the value could not be read.
+    """
+    parsed = const.parse_numeric_range_value(condition[const.ATTR_VALUE])
+    if parsed is None:
+        return False
+    if isinstance(actual, bool) or actual is None:
+        return False
+    try:
+        actual = float(actual)
+    except (ValueError, TypeError):
+        return False
+    if not math.isfinite(actual):
+        return False
+    lower, upper = parsed
+    if condition[const.ATTR_MATCH_TYPE] == const.MATCH_TYPE_BETWEEN:
+        return lower <= actual <= upper
+    return actual < lower or actual > upper
+
+
+def validate_condition(hass: HomeAssistant, condition: dict, *args, now=None):
+    """Validate a condition against the current state"""
+
+    if condition[const.ATTR_MATCH_TYPE] in const.TIME_MATCH_TYPES:
+        # time conditions have no entity, so no availability check
+        return validate_time_condition(condition, now)
+
+    if condition[const.ATTR_MATCH_TYPE] in const.DATE_RANGE_MATCH_TYPES:
+        # date-range conditions have no entity either
+        return validate_date_range_condition(condition, now)
+
+    entity_id = condition.get(ATTR_ENTITY_ID)
+    if not entity_id:
+        return False
+
+    # condition entities must have a known state (see
+    # entity_is_available); "unknown"/"unavailable" fail closed,
+    # also for not_between / not
+    if not entity_is_available(hass, entity_id):
+        return False
+
+    if condition[const.ATTR_MATCH_TYPE] in const.SUN_MATCH_TYPES:
+        return validate_sun_condition(hass, condition, now)
+
+    state = hass.states.get(entity_id)
 
     required = condition[const.ATTR_VALUE]
-    actual = state.state if state else None
-    if len(args):
-        actual = args[0]
+    # args[0] overrides the actual value when re-evaluating a state
+    # change (old vs new); it is the state or attribute value of the
+    # respective state object, see condition_actual_value
+    actual = args[0] if len(args) else condition_actual_value(state, condition)
+
+    if condition[const.ATTR_MATCH_TYPE] in const.NUMERIC_RANGE_MATCH_TYPES:
+        return validate_numeric_range_condition(condition, actual)
+
+    if actual is None:
+        # e.g. the configured attribute does not exist: fail closed
+        # instead of comparing against the string "none"
+        return False
 
     if (
         condition[const.ATTR_MATCH_TYPE]
@@ -193,7 +376,10 @@ def validate_condition(hass: HomeAssistant, condition: dict, *args):
         and isinstance(required, str)
     ):
         # parse condition as numeric if should be smaller or larger than X
-        required = float(required)
+        try:
+            required = float(required)
+        except ValueError:
+            return False
 
     if isinstance(required, int):
         try:
@@ -399,7 +585,7 @@ class ActionQueue:
 
         for condition in conditions:
             if (
-                ATTR_ENTITY_ID in condition
+                condition.get(ATTR_ENTITY_ID)
                 and condition[ATTR_ENTITY_ID] not in self._condition_entities
             ):
                 self._condition_entities.append(condition[ATTR_ENTITY_ID])
@@ -422,12 +608,21 @@ class ActionQueue:
         async def async_entity_changed(event):
             """check if actions can be processed"""
             entity = event.data["entity_id"]
-            old_state = event.data["old_state"].state if event.data["old_state"] else None
-            new_state = event.data["new_state"].state if event.data["new_state"] else None
+            old_state_obj = event.data["old_state"]
+            new_state_obj = event.data["new_state"]
+            old_state = old_state_obj.state if old_state_obj else None
+            new_state = new_state_obj.state if new_state_obj else None
 
             if old_state == new_state:
-                # no change
-                return
+                # no state change; an attribute-only change can still
+                # flip a condition that reads an attribute
+                if not any(
+                    condition_actual_value(old_state_obj, item)
+                    != condition_actual_value(new_state_obj, item)
+                    for item in self._conditions
+                    if item.get(ATTR_ENTITY_ID) == entity
+                ):
+                    return
 
             if self.queue_busy:
                 return
@@ -443,9 +638,14 @@ class ActionQueue:
                 and old_state not in [STATE_UNAVAILABLE, STATE_UNKNOWN]
                 and new_state not in [STATE_UNAVAILABLE, STATE_UNKNOWN]
             ):
-                conditions = list(filter(lambda e: e[ATTR_ENTITY_ID] == entity, self._conditions))
+                conditions = list(filter(lambda e: e.get(ATTR_ENTITY_ID) == entity, self._conditions))
                 if all([
-                    validate_condition(self.hass, item, old_state) == validate_condition(self.hass, item, new_state)
+                    validate_condition(
+                        self.hass, item, condition_actual_value(old_state_obj, item)
+                    )
+                    == validate_condition(
+                        self.hass, item, condition_actual_value(new_state_obj, item)
+                    )
                     for item in conditions
                 ]):
                     # ignore if state change has no effect on condition rules

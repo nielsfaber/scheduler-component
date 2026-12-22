@@ -102,7 +102,12 @@ class TimerHandler:
         self._start_date = data[const.ATTR_START_DATE]
         self._end_date = data[const.ATTR_END_DATE]
         self._timeslots = [
-            dict((k, slot[k]) for k in [const.ATTR_START, const.ATTR_STOP] if k in slot)
+            {
+                const.ATTR_START: slot[const.ATTR_START],
+                const.ATTR_STOP: slot.get(const.ATTR_STOP),
+                # absent/empty inherits the schedule weekdays
+                const.ATTR_WEEKDAYS: list(slot.get(const.ATTR_WEEKDAYS) or []),
+            }
             for slot in data[const.ATTR_TIMESLOTS]
         ]
         await self.async_start_timer()
@@ -117,11 +122,23 @@ class TimerHandler:
         [current_slot, timestamp_end] = self.current_timeslot()
         [next_slot, timestamp_next] = self.next_timeslot()
 
+        # (time string, timeslot weekdays) pairs, so that a sun-relative
+        # time is recalculated for the days its own timeslot runs on
         self._watched_times = []
         if timestamp_next is not None:
-            self._watched_times.append(self._timeslots[next_slot][const.ATTR_START])
+            self._watched_times.append(
+                (
+                    self._timeslots[next_slot][const.ATTR_START],
+                    self._timeslots[next_slot][const.ATTR_WEEKDAYS],
+                )
+            )
         if timestamp_end is not None:
-            self._watched_times.append(self._timeslots[current_slot][const.ATTR_STOP])
+            self._watched_times.append(
+                (
+                    self._timeslots[current_slot][const.ATTR_STOP],
+                    self._timeslots[current_slot][const.ATTR_WEEKDAYS],
+                )
+            )
 
         # the next trigger time is next slot or end of current slot (whichever comes first)
         timestamp = find_closest_from_now([timestamp_end, timestamp_next])
@@ -171,7 +188,7 @@ class TimerHandler:
         """check for changes in the sun sensor"""
         if (
             self._next_trigger is not None
-            and any(has_sun(x) for x in self._watched_times)
+            and any(has_sun(x[0]) for x in self._watched_times)
         ) or (
             self._next_trigger is None
             and all(has_sun(x[const.ATTR_START]) for x in self._timeslots)
@@ -192,7 +209,8 @@ class TimerHandler:
                     await self.async_start_timer()
                     return
                 ts = find_closest_from_now(
-                    self.calculate_timestamp(x) for x in self._watched_times
+                    self.calculate_timestamp(x[0], weekdays=x[1])
+                    for x in self._watched_times
                 )
                 if not ts or not self._next_trigger:
                     # sun entity became unavailable (or other corner case)
@@ -221,9 +239,15 @@ class TimerHandler:
 
     async def async_start_workday_tracker(self):
         """check for changes in the workday sensor"""
-        if (
-            const.DAY_TYPE_WORKDAY in self._weekdays
-            or const.DAY_TYPE_WEEKEND in self._weekdays
+        # a workday/weekend restriction may come from the schedule or
+        # from any single timeslot
+        weekday_lists = [self._weekdays] + [
+            slot[const.ATTR_WEEKDAYS] for slot in self._timeslots
+        ]
+        if any(
+            const.DAY_TYPE_WORKDAY in weekdays
+            or const.DAY_TYPE_WEEKEND in weekdays
+            for weekdays in weekday_lists
         ):
             # install tracker for updating timer when workday sensor changes
 
@@ -281,8 +305,8 @@ class TimerHandler:
             )
             await self.async_start_timer()
 
-    def day_in_weekdays(self, ts: datetime.datetime) -> bool:
-        """check if the day of a datetime object is in the allowed list of days"""
+    def _is_workday(self, ts: datetime.datetime) -> bool:
+        """check if a day counts as a workday (vs weekend)"""
         day = WEEKDAYS[ts.weekday()]
         workday_sensor = self.hass.states.get(const.WORKDAY_ENTITY)
 
@@ -291,28 +315,46 @@ class TimerHandler:
             and workday_sensor.state in [STATE_ON, STATE_OFF]
             and is_same_day(ts, dt_util.as_local(dt_util.utcnow()))
         ):
-            # state of workday sensor is used for evaluating workday vs weekend
-            if const.DAY_TYPE_WORKDAY in self._weekdays:
-                return workday_sensor.state == STATE_ON
-            elif const.DAY_TYPE_WEEKEND in self._weekdays:
-                return workday_sensor.state == STATE_OFF
+            # state of workday sensor is used for evaluating workday vs
+            # weekend for today (it knows about public holidays)
+            return workday_sensor.state == STATE_ON
 
         if workday_sensor and ATTR_WORKDAYS in workday_sensor.attributes:
             # workday sensor defines a list of workdays
-            workday_list = workday_sensor.attributes[ATTR_WORKDAYS]
-            weekend_list = [e for e in WEEKDAYS if e not in workday_list]
-        else:
-            # assume workdays are mon-fri
-            workday_list = WEEKDAYS[0:5]
-            weekend_list = WEEKDAYS[5:7]
+            return day in workday_sensor.attributes[ATTR_WORKDAYS]
 
-        if const.DAY_TYPE_DAILY in self._weekdays or not len(self._weekdays):
+        # assume workdays are mon-fri
+        return day in WEEKDAYS[0:5]
+
+    def _day_matches_weekdays(self, ts: datetime.datetime, weekdays: list) -> bool:
+        """check if a day matches one weekdays list (daily/workday/...)"""
+        if not weekdays or const.DAY_TYPE_DAILY in weekdays:
             return True
-        elif const.DAY_TYPE_WORKDAY in self._weekdays and day in workday_list:
+        if WEEKDAYS[ts.weekday()] in weekdays:
             return True
-        elif const.DAY_TYPE_WEEKEND in self._weekdays and day in weekend_list:
+        if const.DAY_TYPE_WORKDAY in weekdays and self._is_workday(ts):
             return True
-        return day in self._weekdays
+        if const.DAY_TYPE_WEEKEND in weekdays and not self._is_workday(ts):
+            return True
+        return False
+
+    def day_in_weekdays(
+        self, ts: datetime.datetime, weekdays: list = None
+    ) -> bool:
+        """check if a day is allowed for a timeslot
+
+        `weekdays` is the optional per-timeslot list. Absent/empty
+        inherits the schedule weekdays. A non-empty list is intersected
+        with the schedule weekdays: it can only restrict a timeslot to
+        fewer days, never add days the schedule does not run on (so a
+        "sat" timeslot inside a mon-fri schedule never runs, while a
+        "sat" timeslot inside a daily schedule runs on Saturdays).
+        """
+        if not self._day_matches_weekdays(ts, self._weekdays):
+            return False
+        if not weekdays:
+            return True
+        return self._day_matches_weekdays(ts, weekdays)
 
     def calculate_timestamp(
         self,
@@ -320,8 +362,18 @@ class TimerHandler:
         now: datetime.datetime = None,
         iteration: int = 0,
         reverse_direction: bool = False,
+        weekdays: list = None,
     ) -> datetime.datetime:
-        """calculate the next occurence of a time string"""
+        """calculate the next occurence of a time string
+
+        `weekdays` is the optional per-timeslot list, intersected with
+        the schedule weekdays (see day_in_weekdays). A timeslot that
+        only runs one day per week needs at most 7 day-steps to find
+        its next occurrence (plus a few more when a start/end date
+        jump lands on a non-matching day), well within the iteration
+        cap below; a timeslot whose intersection is empty exhausts
+        the cap and returns None.
+        """
         if time_str is None:
             return None
         if now is None:
@@ -379,7 +431,7 @@ class TimerHandler:
 
         time_delta = datetime.timedelta(seconds=1)
 
-        if self.day_in_weekdays(ts) and (
+        if self.day_in_weekdays(ts, weekdays) and (
             (ts - now).total_seconds() > 0 or iteration > 0
         ):
 
@@ -413,7 +465,7 @@ class TimerHandler:
             )
             return None
         return self.calculate_timestamp(
-            time_str, next_day, iteration + 1, reverse_direction
+            time_str, next_day, iteration + 1, reverse_direction, weekdays
         )
 
     def next_timeslot(self):
@@ -421,7 +473,9 @@ class TimerHandler:
         now = dt_util.as_local(dt_util.utcnow())
         # calculate next start of all timeslots
         timestamps = [
-            self.calculate_timestamp(slot[const.ATTR_START], now)
+            self.calculate_timestamp(
+                slot[const.ATTR_START], now, weekdays=slot[const.ATTR_WEEKDAYS]
+            )
             for slot in self._timeslots
         ]
 
@@ -436,11 +490,11 @@ class TimerHandler:
             range(len(remaining)), key=lambda k: (remaining[k] < 0, abs(remaining[k]))
         )
 
-        # filter out timeslots that cannot be computed
-        for i in range(len(timestamps)):
-            if timestamps[i] is None:
-                slot_order.remove(i)
-        timestamps = [e for e in timestamps if e is not None]
+        # filter out timeslots that cannot be computed (e.g. their
+        # weekdays do not intersect the schedule weekdays); timestamps
+        # stays index-aligned with the timeslots, with None for those,
+        # because consumers look up timestamps[next_entries[i]]
+        slot_order = [i for i in slot_order if timestamps[i] is not None]
 
         self.slot_queue = slot_order
         self.timestamps = timestamps
@@ -466,18 +520,28 @@ class TimerHandler:
             if slot[const.ATTR_STOP] is not None:
                 timestamps.append(
                     self.calculate_timestamp(
-                        unwrap_end_of_day(slot[const.ATTR_STOP]), now
+                        unwrap_end_of_day(slot[const.ATTR_STOP]),
+                        now,
+                        weekdays=slot[const.ATTR_WEEKDAYS],
                     )
                 )
             else:
-                ts = self.calculate_timestamp(slot[const.ATTR_START], now)
+                # trigger-only timeslot: it counts as current for one
+                # minute after its start. Look from one minute ago so
+                # that a start that just passed (also for a timeslot
+                # that only runs one day per week) is still found, and
+                # use start+1min directly instead of recalculating that
+                # time-of-day, which would jump to the next matching
+                # weekday for a weekly timeslot.
+                ts = self.calculate_timestamp(
+                    slot[const.ATTR_START],
+                    now - datetime.timedelta(minutes=1),
+                    weekdays=slot[const.ATTR_WEEKDAYS],
+                )
                 if ts is None:
                     timestamps.append(None)
                 else:
-                    ts = ts + datetime.timedelta(minutes=1)
-                    timestamps.append(
-                        self.calculate_timestamp(ts.strftime("%H:%M:%S"), now)
-                    )
+                    timestamps.append(ts + datetime.timedelta(minutes=1))
 
         # calculate timeslot that will end soonest
         remaining = [
@@ -498,6 +562,7 @@ class TimerHandler:
             start = self.calculate_timestamp(
                 self._timeslots[next_slot_end][const.ATTR_START],
                 stop - datetime.timedelta(days=1),
+                weekdays=self._timeslots[next_slot_end][const.ATTR_WEEKDAYS],
             )
 
             if start is not None:

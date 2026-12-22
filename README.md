@@ -152,6 +152,7 @@ A timeslot defines the timepoints on which a schedule is triggered, together wit
 | ------------------ | ------- | ----------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `start`            | string  | required          | Time (in 24 hours format) on which the schedule should trigger                        | Should be in the range 00:00-23:59.<br>Each timeslot should have a unique value.<br> Input may also be relative to sun: e.g. `sunrise+01:00` or `sunset-00:00`.       |
 | `stop`             | string  | optional          | Time (in 24 hours format) on which the timeslot ends                                  | Only required when defining timeslots.<br> Should be in the range 00:01-00:00 (start of next day).<br>The `stop` time must be at least one minute after `start` time. |
+| `weekdays`         | list    | optional          | Days (of the week) on which this timeslot should be executed          | Same valid values as the schedule `weekdays`.<br>Absent or empty inherits the schedule `weekdays`.<br>A non-empty list is intersected with the schedule `weekdays` (see below). |
 | `conditions`       | list    | optional          | Conditions that should be validated before the action(s) may be executed              | See [Condition](#condition) for more info.                                                                                                                            |
 | `condition_type`   | string  | optional          | Logic to apply when validating multiple conditions                                    | Valid values are:<ul><li>`and`: All conditions must be met</li><li>`or`: One or more of the conditions must be met</li></ul>                                          |
 | `track_conditions` | boolean | optional          | Watch condition entities for changes, repeat the actions once conditions become valid |                                                                                                                                                                       |
@@ -171,17 +172,95 @@ To guarantee compatibility with the scheduler-card, the following conditions nee
 
 3. Actions list may only consist of a single service/service_data combination (multiple actions may only have different entity_id).
   
+#### Per-timeslot weekdays
+
+Each timeslot may define its own `weekdays`, with the same values as the schedule `weekdays` (`mon` .. `sun`, `daily`, `workday`, `weekend`). This makes it possible to run different timeslots of one schedule on different days, for example a later start time in the weekend, without duplicating the schedule.
+
+If a timeslot has no `weekdays` (or an empty list), it inherits the schedule `weekdays`, which is the previous behaviour. If a timeslot does define `weekdays`, the timeslot only runs on days that match **both** lists (intersection): the timeslot list can restrict a timeslot to fewer days, but it can never add days the schedule itself does not run on. For example, a `sat` timeslot inside a `daily` schedule runs on Saturdays, while the same timeslot inside a `mon`..`fri` schedule never runs. Likewise `workday`/`weekend` on a timeslot are evaluated with the workday sensor, just like on the schedule.
+
+```yaml
+weekdays: [daily]
+timeslots:
+  - start: "07:00:00"
+    stop: "08:00:00"
+    weekdays: [workday]
+    actions: [...]
+  - start: "09:00:00"
+    stop: "10:00:00"
+    weekdays: [weekend]
+    actions: [...]
+```
 
 ### Condition
 
 A condition is used for defining a rule that needs to be validated, before the scheduled action(s) may be executed.
-Conditions are currently limited to checking the state of entities.
+Conditions can check the state (or an attribute) of entities, whether a numerical state/attribute is within a configurable range, the time relative to sunrise/sunset, the current time of day, or the current date within an annually recurring range.
 
 | Name         | Type   | Optional/required | Description                           | Remarks                                                                                                                                                                                                                                                                                                          |
 | ------------ | ------ | ----------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `entity_id`  | string | required          | Entity to which the condition applies | e.g. `binary_sensor.my_window`                                                                                                                                                                                                                                                                                   |
+| `entity_id`  | string | required, except for time-of-day and date-range conditions (see below) | Entity to which the condition applies | e.g. `binary_sensor.my_window`                                                                                                                                                                                                                                                                                   |
+| `attribute`  | string | optional          | Attribute of the entity to compare instead of its state | e.g. `current_temperature`. Omit it (or use `state`, as the card stores) to compare the entity state itself. A missing attribute never passes. Not used by sun/time/date-range conditions. |
 | `value`      | string | required          | Value to compare the entity state to  | e.g. `on`                                                                                                                                                                                                                                                                                                        |
-| `match_type` | string | required          | Logic to apply for the comparison     | Valid values are: <ul><li>`is`: entity state must match `value`</li><li>`not`: entity state must not match `value`</li><li>`below`: entity state must be below `value` (applicable to numerical values only)</li><li>`above`: entity state must be above `value` (applicable to numerical values only)</li></ul> |
+| `match_type` | string | required          | Logic to apply for the comparison     | Valid values are: <ul><li>`is`: entity state must match `value`</li><li>`not`: entity state must not match `value`</li><li>`below`: entity state must be below `value` (applicable to numerical values only)</li><li>`above`: entity state must be above `value` (applicable to numerical values only)</li><li>`before_sunrise` / `after_sunrise` / `before_sunset` / `after_sunset`: current time must be at least `value` before/after today's sunrise/sunset (see below)</li><li>`before_time` / `after_time`: current local time must be before / at or after `value`, a time of day (see below)</li><li>`between`: entity state/attribute must be within `value`, a `min..max` range, both bounds inclusive (applicable to numerical values only, see below)</li><li>`not_between`: entity state/attribute must be below the `min` or above the `max` of `value` (applicable to numerical values only, see below)</li><li>`in_date_range`: current local date must be within `value`, an annually recurring `MM-DD..MM-DD` range (see below)</li></ul> |
+
+#### Sun-relative conditions
+
+With a sun-relative `match_type`, `entity_id` must be `sun.sun` and `value` is a configurable offset from sunrise/sunset, chosen per condition: any non-negative amount, either as minutes (e.g. `16`) or as a time offset (e.g. `"00:16"`). The condition passes when the current time is at least that offset before/after today's sunrise/sunset (exactly at the offset it passes).
+
+For example, to only execute a schedule at 06:00 when sunrise is still at least 16 minutes away:
+
+```yaml
+conditions:
+  - entity_id: sun.sun
+    match_type: before_sunrise
+    value: "00:16"
+```
+
+#### Time-of-day conditions
+
+With a `before_time` or `after_time` `match_type`, `value` is a configurable local time of day, chosen per condition, in `"HH:MM"` or `"HH:MM:SS"` format (e.g. `"07:30"`). There is no entity to compare against, so `entity_id` is omitted for these conditions instead of pointing at a placeholder entity; providing an `entity_id` is rejected.
+
+The two match types are complementary, like Home Assistant's own time condition: `after_time` passes at and after the configured time (exactly at the configured time it passes), `before_time` passes strictly before it (exactly at the configured time it does not pass), so at any moment exactly one of the two passes. There is no wrap-around across midnight: `before_time` with `value: "00:00"` never passes and `after_time` with `value: "00:00"` always passes. For a window spanning midnight, combine two conditions with `condition_type: or` (e.g. `after_time "22:00"` or `before_time "06:00"`); for a window within a day, combine them with `condition_type: and`.
+
+For example, to only execute a schedule when it is already 07:30 or later:
+
+```yaml
+conditions:
+  - match_type: after_time
+    value: "07:30"
+```
+
+#### Date-range conditions
+
+With an `in_date_range` `match_type`, `value` is a configurable annually recurring range of month-days, chosen per condition, in `"MM-DD..MM-DD"` format (e.g. `"06-01..08-31"`). Both bounds are inclusive. A start after the end wraps across the new year, so `"12-01..01-06"` passes from Dec 1 through Jan 6 every year. Like time-of-day conditions there is no entity to compare against, so `entity_id` is omitted for these conditions instead of pointing at a placeholder entity; providing an `entity_id` is rejected. Month-days that do not exist (e.g. `"02-30"`, `"04-31"`) are rejected; `"02-29"` is valid and in non-leap years a range starting `"02-29"` effectively starts Mar 1, a range ending `"02-29"` effectively ends Feb 28, and `"02-29..02-29"` only passes in leap years.
+
+This is a yearly recurrence, unlike the schedule `start_date`/`end_date`, which are absolute dates bounding the whole schedule. Combine both if a schedule should only run in a given period of specific years.
+
+For example, to only execute a schedule during the Christmas period every year:
+
+```yaml
+conditions:
+  - match_type: in_date_range
+    value: "12-01..01-06"
+```
+
+#### Numeric-range conditions
+
+With a `between` or `not_between` `match_type`, `value` is a configurable range of numbers, chosen per condition, in `"min..max"` format (e.g. `"18..22"`), the same single-string shape as the date-range value. Negatives and decimals are supported (e.g. `"-5.5..2.5"`); values are normalized when stored (e.g. `"18.0 .. 22.50"` becomes `"18..22.5"`). Both bounds are **inclusive** for `between`, so `"20..20"` matches exactly 20; `not_between` is the complement and passes strictly below `min` or strictly above `max`. Unlike date ranges there is no wrap-around: `min` must not be greater than `max`, and an inverted range such as `"22..18"` is rejected instead of being silently swapped.
+
+The range is compared against the entity state, or against the configured `attribute` if one is set (see the `attribute` field above; this also applies to `is`/`not`/`below`/`above`). If the entity is `unavailable`/`unknown`, the attribute does not exist, or the state/attribute is not a finite number, the condition does not pass — for `not_between` as well, so it never passes just because the value could not be read. With `track_conditions`, a change of the configured attribute re-evaluates the condition even when the entity state itself does not change.
+
+For example, to only execute a schedule while the living-room temperature is between 18 and 22 degrees:
+
+```yaml
+conditions:
+  - entity_id: climate.living_room
+    attribute: current_temperature
+    match_type: between
+    value: "18..22"
+```
+
+**Note on `track_conditions`:** re-evaluation is triggered by state changes of the condition/action entities. A time-of-day condition has no entity, so crossing the configured time does not by itself re-trigger a postponed schedule; the condition is re-checked when another tracked entity changes, or at the next scheduled timeslot. The same applies to date-range conditions when the date enters/leaves the configured range, and to sun-relative conditions beyond `sun.sun` state changes.
 
 ### Action
 
