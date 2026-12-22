@@ -47,6 +47,10 @@ class TimeslotEntry:
 
     start = attr.ib(type=str, default=None)
     stop = attr.ib(type=str, default=None)
+    # optional per-timeslot weekdays; empty/absent inherits the
+    # schedule weekdays, otherwise the timeslot only runs on the
+    # intersection of both lists (see const.TIMESLOT_WEEKDAYS_SCHEMA)
+    weekdays = attr.ib(type=list, factory=list)
     conditions = attr.ib(type=[ConditionEntry], default=[])
     condition_type = attr.ib(type=str, default=None)
     track_conditions = attr.ib(type=bool, default=False)
@@ -79,6 +83,12 @@ def parse_schedule_data(data: dict):
     if const.ATTR_TIMESLOTS in data:
         timeslots = []
         for item in data[const.ATTR_TIMESLOTS]:
+            if item.get(const.ATTR_WEEKDAYS) is None:
+                # absent (schedules stored before per-timeslot weekdays)
+                # or explicitly null: inherit the schedule weekdays
+                item = {
+                    k: v for k, v in item.items() if k != const.ATTR_WEEKDAYS
+                }
             timeslot = TimeslotEntry(**item)
             if CONF_CONDITIONS in item and item[CONF_CONDITIONS]:
                 conditions = []
@@ -241,6 +251,12 @@ class ScheduleStorage:
                     const.ATTR_TRACK_CONDITIONS: slot.track_conditions,
                     const.ATTR_ACTIONS: [],
                 }
+                if slot.weekdays:
+                    # only stored when set, so schedules without
+                    # per-timeslot weekdays keep their previous
+                    # storage format (and stay readable after a
+                    # downgrade); absent means "inherit"
+                    timeslot[const.ATTR_WEEKDAYS] = list(slot.weekdays)
                 if slot.conditions:
                     for condition in slot.conditions:
                         timeslot[CONF_CONDITIONS].append(attr.asdict(condition))

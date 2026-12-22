@@ -182,11 +182,13 @@ class ScheduleEntity(ToggleEntity):
             return
 
         self._next_entries = self._timer_handler.slot_queue
-        self._timestamps = list(
-            map(
-                lambda x: datetime.datetime.isoformat(x), self._timer_handler.timestamps
-            )
-        )
+        # timestamps is index-aligned with the timeslots; a timeslot
+        # that can never run (e.g. its weekdays do not intersect the
+        # schedule weekdays) has None instead of a timestamp
+        self._timestamps = [
+            datetime.datetime.isoformat(x) if x is not None else None
+            for x in self._timer_handler.timestamps
+        ]
         if self._current_slot is not None and self._timer_handler.current_slot is None:
             # we are leaving a timeslot, stop execution of actions
             if (
@@ -249,8 +251,12 @@ class ScheduleEntity(ToggleEntity):
                     # calculate the next start of timeslot since the time of shutdown, execute only if this is in the past
                     ts_shutdown = self.coordinator.time_shutdown
                     now = dt_util.as_local(dt_util.utcnow())
-                    start_time = self.schedule[const.ATTR_TIMESLOTS][self._current_slot][const.ATTR_START]
-                    start_of_timeslot = self._timer_handler.calculate_timestamp(start_time, ts_shutdown)
+                    current_timeslot = self.schedule[const.ATTR_TIMESLOTS][self._current_slot]
+                    start_of_timeslot = self._timer_handler.calculate_timestamp(
+                        current_timeslot[const.ATTR_START],
+                        ts_shutdown,
+                        weekdays=current_timeslot.get(const.ATTR_WEEKDAYS),
+                    )
                     if start_of_timeslot > now:
                         skip_initial_execution = True
 

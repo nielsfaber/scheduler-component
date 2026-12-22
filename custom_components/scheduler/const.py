@@ -337,10 +337,36 @@ ACTION_SCHEMA = vol.Schema(
     }
 )
 
+WEEKDAY_VALUES = WEEKDAYS + [
+    DAY_TYPE_WORKDAY,
+    DAY_TYPE_WEEKEND,
+    DAY_TYPE_DAILY,
+]
+
+# weekdays of a whole schedule: at least one value is required
+WEEKDAYS_SCHEMA = vol.All(
+    cv.ensure_list,
+    vol.Unique(),
+    vol.Length(min=1),
+    [vol.In(WEEKDAY_VALUES)],
+)
+
+# weekdays of a single timeslot: optional, and an empty list is allowed.
+# Absent/empty means the timeslot inherits the schedule weekdays; a
+# non-empty list further restricts the timeslot to the intersection of
+# the schedule weekdays and the timeslot weekdays (it never widens the
+# schedule, e.g. a "sat" timeslot in a mon-fri schedule never runs).
+TIMESLOT_WEEKDAYS_SCHEMA = vol.All(
+    cv.ensure_list,
+    vol.Unique(),
+    [vol.In(WEEKDAY_VALUES)],
+)
+
 TIMESLOT_SCHEMA = vol.Schema(
     {
         vol.Required(ATTR_START): validate_time,
         vol.Optional(ATTR_STOP): validate_time,
+        vol.Optional(ATTR_WEEKDAYS): TIMESLOT_WEEKDAYS_SCHEMA,
         vol.Optional(CONF_CONDITIONS): vol.All(
             cv.ensure_list, vol.Length(min=1), [CONDITION_SCHEMA]
         ),
@@ -359,21 +385,7 @@ TIMESLOT_SCHEMA = vol.Schema(
 
 ADD_SCHEDULE_SCHEMA = vol.Schema(
     {
-        vol.Optional(ATTR_WEEKDAYS, default=[DAY_TYPE_DAILY]): vol.All(
-            cv.ensure_list,
-            vol.Unique(),
-            vol.Length(min=1),
-            [
-                vol.In(
-                    WEEKDAYS
-                    + [
-                        DAY_TYPE_WORKDAY,
-                        DAY_TYPE_WEEKEND,
-                        DAY_TYPE_DAILY,
-                    ]
-                )
-            ],
-        ),
+        vol.Optional(ATTR_WEEKDAYS, default=[DAY_TYPE_DAILY]): WEEKDAYS_SCHEMA,
         vol.Optional(ATTR_START_DATE, default=None): validate_date,
         vol.Optional(ATTR_END_DATE, default=None): validate_date,
         vol.Required(ATTR_TIMESLOTS): vol.All(
@@ -393,21 +405,7 @@ ADD_SCHEDULE_SCHEMA = vol.Schema(
 
 EDIT_SCHEDULE_SCHEMA = vol.Schema(
     {
-        vol.Optional(ATTR_WEEKDAYS): vol.All(
-            cv.ensure_list,
-            vol.Unique(),
-            vol.Length(min=1),
-            [
-                vol.In(
-                    WEEKDAYS
-                    + [
-                        DAY_TYPE_WORKDAY,
-                        DAY_TYPE_WEEKEND,
-                        DAY_TYPE_DAILY,
-                    ]
-                )
-            ],
-        ),
+        vol.Optional(ATTR_WEEKDAYS): WEEKDAYS_SCHEMA,
         vol.Optional(ATTR_START_DATE, default=None): validate_date,
         vol.Optional(ATTR_END_DATE, default=None): validate_date,
         vol.Optional(ATTR_TIMESLOTS): vol.All(

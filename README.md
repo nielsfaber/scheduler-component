@@ -152,6 +152,7 @@ A timeslot defines the timepoints on which a schedule is triggered, together wit
 | ------------------ | ------- | ----------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `start`            | string  | required          | Time (in 24 hours format) on which the schedule should trigger                        | Should be in the range 00:00-23:59.<br>Each timeslot should have a unique value.<br> Input may also be relative to sun: e.g. `sunrise+01:00` or `sunset-00:00`.       |
 | `stop`             | string  | optional          | Time (in 24 hours format) on which the timeslot ends                                  | Only required when defining timeslots.<br> Should be in the range 00:01-00:00 (start of next day).<br>The `stop` time must be at least one minute after `start` time. |
+| `weekdays`         | list    | optional          | Days (of the week) on which this timeslot should be executed          | Same valid values as the schedule `weekdays`.<br>Absent or empty inherits the schedule `weekdays`.<br>A non-empty list is intersected with the schedule `weekdays` (see below). |
 | `conditions`       | list    | optional          | Conditions that should be validated before the action(s) may be executed              | See [Condition](#condition) for more info.                                                                                                                            |
 | `condition_type`   | string  | optional          | Logic to apply when validating multiple conditions                                    | Valid values are:<ul><li>`and`: All conditions must be met</li><li>`or`: One or more of the conditions must be met</li></ul>                                          |
 | `track_conditions` | boolean | optional          | Watch condition entities for changes, repeat the actions once conditions become valid |                                                                                                                                                                       |
@@ -171,6 +172,24 @@ To guarantee compatibility with the scheduler-card, the following conditions nee
 
 3. Actions list may only consist of a single service/service_data combination (multiple actions may only have different entity_id).
   
+#### Per-timeslot weekdays
+
+Each timeslot may define its own `weekdays`, with the same values as the schedule `weekdays` (`mon` .. `sun`, `daily`, `workday`, `weekend`). This makes it possible to run different timeslots of one schedule on different days, for example a later start time in the weekend, without duplicating the schedule.
+
+If a timeslot has no `weekdays` (or an empty list), it inherits the schedule `weekdays`, which is the previous behaviour. If a timeslot does define `weekdays`, the timeslot only runs on days that match **both** lists (intersection): the timeslot list can restrict a timeslot to fewer days, but it can never add days the schedule itself does not run on. For example, a `sat` timeslot inside a `daily` schedule runs on Saturdays, while the same timeslot inside a `mon`..`fri` schedule never runs. Likewise `workday`/`weekend` on a timeslot are evaluated with the workday sensor, just like on the schedule.
+
+```yaml
+weekdays: [daily]
+timeslots:
+  - start: "07:00:00"
+    stop: "08:00:00"
+    weekdays: [workday]
+    actions: [...]
+  - start: "09:00:00"
+    stop: "10:00:00"
+    weekdays: [weekend]
+    actions: [...]
+```
 
 ### Condition
 
