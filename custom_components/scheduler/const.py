@@ -51,6 +51,16 @@ SUN_MATCH_TYPES = [
     MATCH_TYPE_BEFORE_SUNSET,
     MATCH_TYPE_AFTER_SUNSET,
 ]
+# time-of-day conditions: the condition value is a user-configurable local
+# time ("HH:MM" or "HH:MM:SS"). Unlike sun-relative conditions there is no
+# entity to compare against, so entity_id is omitted for these match types
+# instead of pointing at a fake/placeholder entity.
+MATCH_TYPE_BEFORE_TIME = "before_time"
+MATCH_TYPE_AFTER_TIME = "after_time"
+TIME_MATCH_TYPES = [
+    MATCH_TYPE_BEFORE_TIME,
+    MATCH_TYPE_AFTER_TIME,
+]
 
 ATTR_TRACK_CONDITIONS = "track_conditions"
 
@@ -154,11 +164,44 @@ def parse_sun_offset(value):
     return None
 
 
+TimeValuePattern = re.compile(r"^([0-9]{1,2}):([0-5][0-9])(?::([0-5][0-9]))?$")
+
+
+def parse_time_value(value):
+    """Parse the configurable time of a time-of-day condition.
+
+    The time is chosen by the user per condition and must be a local
+    time of day in "HH:MM" or "HH:MM:SS" format (a single-digit hour
+    is also accepted). Returns a datetime.time, or None if the value
+    cannot be parsed. "24:00" is not a valid time of day; use "00:00".
+    """
+    if not isinstance(value, str):
+        return None
+    res = TimeValuePattern.match(value.strip())
+    if not res:
+        return None
+    hour = int(res.group(1))
+    if hour > 23:
+        return None
+    return datetime.time(hour, int(res.group(2)), int(res.group(3) or 0))
+
+
+def format_time_value(value):
+    """Normalize a parsed time value to "HH:MM" (or "HH:MM:SS")."""
+    if value.second:
+        return value.strftime("%H:%M:%S")
+    return value.strftime("%H:%M")
+
+
 _CONDITION_SCHEMA = vol.Schema(
     {
-        vol.Required(ATTR_ENTITY_ID): cv.entity_id,
+        # entity_id is only required for entity/sun conditions; it is
+        # omitted for time-of-day conditions. None is accepted (and
+        # stripped in validate_condition) because stored conditions are
+        # returned to the card with entity_id/attribute set to None.
+        vol.Optional(ATTR_ENTITY_ID): vol.Any(None, cv.entity_id),
         vol.Required(ATTR_VALUE): vol.Any(int, float, str),
-        vol.Optional(CONF_ATTRIBUTE): cv.string,
+        vol.Optional(CONF_ATTRIBUTE): vol.Any(None, cv.string),
         vol.Required(ATTR_MATCH_TYPE): vol.In(
             [
                 MATCH_TYPE_EQUAL,
@@ -167,14 +210,35 @@ _CONDITION_SCHEMA = vol.Schema(
                 MATCH_TYPE_ABOVE,
             ]
             + SUN_MATCH_TYPES
+            + TIME_MATCH_TYPES
         ),
     }
 )
 
 
 def validate_condition(value):
-    """Validate a condition, including sun-relative conditions."""
+    """Validate a condition, including sun-relative and time conditions."""
     condition = _CONDITION_SCHEMA(value)
+    # strip None placeholders coming from stored conditions
+    condition = {k: v for k, v in condition.items() if v is not None}
+    if condition[ATTR_MATCH_TYPE] in TIME_MATCH_TYPES:
+        if ATTR_ENTITY_ID in condition:
+            raise vol.Invalid(
+                "Time conditions do not take an entity_id, "
+                "omit it and set value to a time of day"
+            )
+        parsed = parse_time_value(condition[ATTR_VALUE])
+        if parsed is None:
+            raise vol.Invalid(
+                'Invalid time entered: {} (use "HH:MM" or "HH:MM:SS")'.format(
+                    condition[ATTR_VALUE]
+                )
+            )
+        condition[ATTR_VALUE] = format_time_value(parsed)
+        condition.pop(CONF_ATTRIBUTE, None)
+        return condition
+    if ATTR_ENTITY_ID not in condition:
+        raise vol.Invalid("entity_id is required for this condition")
     if condition[ATTR_MATCH_TYPE] in SUN_MATCH_TYPES:
         if condition[ATTR_ENTITY_ID] != SUN_ENTITY:
             raise vol.Invalid(

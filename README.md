@@ -175,13 +175,13 @@ To guarantee compatibility with the scheduler-card, the following conditions nee
 ### Condition
 
 A condition is used for defining a rule that needs to be validated, before the scheduled action(s) may be executed.
-Conditions can check the state of entities, or the time relative to sunrise/sunset.
+Conditions can check the state of entities, the time relative to sunrise/sunset, or the current time of day.
 
 | Name         | Type   | Optional/required | Description                           | Remarks                                                                                                                                                                                                                                                                                                          |
 | ------------ | ------ | ----------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `entity_id`  | string | required          | Entity to which the condition applies | e.g. `binary_sensor.my_window`                                                                                                                                                                                                                                                                                   |
+| `entity_id`  | string | required, except for time-of-day conditions (see below) | Entity to which the condition applies | e.g. `binary_sensor.my_window`                                                                                                                                                                                                                                                                                   |
 | `value`      | string | required          | Value to compare the entity state to  | e.g. `on`                                                                                                                                                                                                                                                                                                        |
-| `match_type` | string | required          | Logic to apply for the comparison     | Valid values are: <ul><li>`is`: entity state must match `value`</li><li>`not`: entity state must not match `value`</li><li>`below`: entity state must be below `value` (applicable to numerical values only)</li><li>`above`: entity state must be above `value` (applicable to numerical values only)</li><li>`before_sunrise` / `after_sunrise` / `before_sunset` / `after_sunset`: current time must be at least `value` before/after today's sunrise/sunset (see below)</li></ul> |
+| `match_type` | string | required          | Logic to apply for the comparison     | Valid values are: <ul><li>`is`: entity state must match `value`</li><li>`not`: entity state must not match `value`</li><li>`below`: entity state must be below `value` (applicable to numerical values only)</li><li>`above`: entity state must be above `value` (applicable to numerical values only)</li><li>`before_sunrise` / `after_sunrise` / `before_sunset` / `after_sunset`: current time must be at least `value` before/after today's sunrise/sunset (see below)</li><li>`before_time` / `after_time`: current local time must be before / at or after `value`, a time of day (see below)</li></ul> |
 
 #### Sun-relative conditions
 
@@ -195,6 +195,22 @@ conditions:
     match_type: before_sunrise
     value: "00:16"
 ```
+
+#### Time-of-day conditions
+
+With a `before_time` or `after_time` `match_type`, `value` is a configurable local time of day, chosen per condition, in `"HH:MM"` or `"HH:MM:SS"` format (e.g. `"07:30"`). There is no entity to compare against, so `entity_id` is omitted for these conditions instead of pointing at a placeholder entity; providing an `entity_id` is rejected.
+
+The two match types are complementary, like Home Assistant's own time condition: `after_time` passes at and after the configured time (exactly at the configured time it passes), `before_time` passes strictly before it (exactly at the configured time it does not pass), so at any moment exactly one of the two passes. There is no wrap-around across midnight: `before_time` with `value: "00:00"` never passes and `after_time` with `value: "00:00"` always passes. For a window spanning midnight, combine two conditions with `condition_type: or` (e.g. `after_time "22:00"` or `before_time "06:00"`); for a window within a day, combine them with `condition_type: and`.
+
+For example, to only execute a schedule when it is already 07:30 or later:
+
+```yaml
+conditions:
+  - match_type: after_time
+    value: "07:30"
+```
+
+**Note on `track_conditions`:** re-evaluation is triggered by state changes of the condition/action entities. A time-of-day condition has no entity, so crossing the configured time does not by itself re-trigger a postponed schedule; the condition is re-checked when another tracked entity changes, or at the next scheduled timeslot. The same applies to sun-relative conditions beyond `sun.sun` state changes.
 
 ### Action
 

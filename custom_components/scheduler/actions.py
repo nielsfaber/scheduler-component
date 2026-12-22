@@ -216,8 +216,40 @@ def validate_sun_condition(
         return now - event_time >= offset
 
 
+def validate_time_condition(condition: dict, now: datetime.datetime = None):
+    """Validate a time-of-day condition against the current local time.
+
+    The condition value is a user-configurable local time ("HH:MM" or
+    "HH:MM:SS"), chosen per condition. Semantics are complementary, like
+    Home Assistant's own time condition: "after_time" passes at and after
+    the configured time (exactly at the time it passes), "before_time"
+    passes strictly before it (exactly at the time it does not pass), so
+    at any moment exactly one of the two passes. There is no wrap-around
+    across midnight: "before_time 00:00" never passes and
+    "after_time 00:00" always passes; combine conditions with
+    condition_type "or" for a window spanning midnight.
+    """
+    target = const.parse_time_value(condition[const.ATTR_VALUE])
+    if target is None:
+        return False
+
+    if now is None:
+        now = dt_util.as_local(dt_util.utcnow())
+    else:
+        now = dt_util.as_local(now)
+
+    if condition[const.ATTR_MATCH_TYPE] == const.MATCH_TYPE_BEFORE_TIME:
+        return now.time() < target
+    else:
+        return now.time() >= target
+
+
 def validate_condition(hass: HomeAssistant, condition: dict, *args, now=None):
     """Validate a condition against the current state"""
+
+    if condition[const.ATTR_MATCH_TYPE] in const.TIME_MATCH_TYPES:
+        # time conditions have no entity, so no availability check
+        return validate_time_condition(condition, now)
 
     if not entity_is_available(hass, condition[ATTR_ENTITY_ID], True):
         return False
@@ -447,7 +479,7 @@ class ActionQueue:
 
         for condition in conditions:
             if (
-                ATTR_ENTITY_ID in condition
+                condition.get(ATTR_ENTITY_ID)
                 and condition[ATTR_ENTITY_ID] not in self._condition_entities
             ):
                 self._condition_entities.append(condition[ATTR_ENTITY_ID])
@@ -491,7 +523,7 @@ class ActionQueue:
                 and old_state not in [STATE_UNAVAILABLE, STATE_UNKNOWN]
                 and new_state not in [STATE_UNAVAILABLE, STATE_UNKNOWN]
             ):
-                conditions = list(filter(lambda e: e[ATTR_ENTITY_ID] == entity, self._conditions))
+                conditions = list(filter(lambda e: e.get(ATTR_ENTITY_ID) == entity, self._conditions))
                 if all([
                     validate_condition(self.hass, item, old_state) == validate_condition(self.hass, item, new_state)
                     for item in conditions
