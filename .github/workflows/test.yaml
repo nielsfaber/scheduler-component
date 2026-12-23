@@ -16,7 +16,9 @@ jobs:
           cache: pip
           cache-dependency-path: .github/workflows/test.yaml
       - name: Install test dependencies
-        run: pip install pytest-homeassistant
+        run: |
+          pip install pytest-homeassistant
+          pip install -c "$(python -c 'import homeassistant, pathlib; print(pathlib.Path(homeassistant.__file__).parent / "package_constraints.txt")')" pytest-homeassistant
       - name: Run tests
         run: |
           echo '```' >> "$GITHUB_STEP_SUMMARY"
