@@ -81,6 +81,7 @@ class TimerHandler:
         self.slot_queue = []
         self.timestamps = []
         self.current_slot = None
+        self.current_slot_start = None
 
         self.hass.loop.create_task(self.async_reload_data())
 
@@ -114,7 +115,7 @@ class TimerHandler:
         self._next_trigger = None
 
     async def async_start_timer(self):
-        [current_slot, timestamp_end] = self.current_timeslot()
+        [current_slot, current_start, timestamp_end] = self.current_timeslot_span()
         [next_slot, timestamp_next] = self.next_timeslot()
 
         self._watched_times = []
@@ -134,6 +135,7 @@ class TimerHandler:
             self._next_slot = None
 
         self.current_slot = current_slot
+        self.current_slot_start = current_start
         self._next_trigger = timestamp
 
         await self.async_start_sun_tracker()
@@ -267,6 +269,7 @@ class TimerHandler:
         if not self._timer_is_endpoint:
             # timer marks the start of a new timeslot
             self.current_slot = self._next_slot
+            self.current_slot_start = self._next_trigger
             _LOGGER.debug(
                 "Timer {} has reached slot {}".format(self.id, self.current_slot)
             )
@@ -451,6 +454,11 @@ class TimerHandler:
 
     def current_timeslot(self, now: datetime.datetime = None):
         """calculate the end of the timeslot that is overlapping now"""
+        (slot, _start, stop) = self.current_timeslot_span(now)
+        return (slot, stop)
+
+    def current_timeslot_span(self, now: datetime.datetime = None):
+        """calculate the timeslot that is overlapping now, with its start and end"""
         if now is None:
             now = dt_util.as_local(dt_util.utcnow())
 
@@ -493,7 +501,7 @@ class TimerHandler:
             # calculate last start of timeslot that will end soonest
             if (stop - now).total_seconds() < 0:
                 # end of timeslot is in the past
-                return (None, None)
+                return (None, None, None)
 
             start = self.calculate_timestamp(
                 self._timeslots[next_slot_end][const.ATTR_START],
@@ -506,8 +514,9 @@ class TimerHandler:
                     # timeslot is currently overlapping
                     return (
                         next_slot_end,
+                        start,
                         stop
                         if self._timeslots[next_slot_end][const.ATTR_STOP] is not None
                         else None,
                     )
-        return (None, None)
+        return (None, None, None)

@@ -1,3 +1,4 @@
+import datetime
 import logging
 import secrets
 from collections import OrderedDict
@@ -12,6 +13,7 @@ from homeassistant.const import (
     CONF_CONDITIONS,
 )
 from homeassistant.helpers.storage import Store
+import homeassistant.util.dt as dt_util
 from . import const
 
 _LOGGER = logging.getLogger(__name__)
@@ -20,6 +22,13 @@ DATA_REGISTRY = f"{const.DOMAIN}_storage"
 STORAGE_KEY = f"{const.DOMAIN}.storage"
 STORAGE_VERSION = 3
 SAVE_DELAY = 10
+
+DATA_RUN_REGISTRY = f"{const.DOMAIN}_runs"
+RUN_STORAGE_KEY = f"{const.DOMAIN}.runs"
+RUN_STORAGE_VERSION = 1
+# instances of one timeslot are a day apart at least, while the start of one instance
+# is computed again within minutes of itself (a sun-relative time moves with the sun entity)
+SAME_INSTANCE = datetime.timedelta(hours=12)
 
 
 @attr.s(slots=True, frozen=True)
@@ -372,6 +381,73 @@ class ScheduleStorage:
         """Set the shutdown time and store it immediately."""
         self.time_shutdown = value
         await self.async_save()
+
+class RunStorage:
+    """Class to hold which timeslot instance of each schedule has run, and which of its action queues."""
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        """Initialize the storage."""
+        self.hass = hass
+        self.runs: MutableMapping[str, dict] = {}
+        self._store = Store(hass, RUN_STORAGE_VERSION, RUN_STORAGE_KEY)
+
+    async def async_load(self) -> None:
+        """Load the runs."""
+        data = await self._store.async_load()
+        self.runs = data["runs"] if data and "runs" in data else {}
+
+    def _is_instance(self, run: dict, slot: int, start: datetime.datetime) -> bool:
+        """Whether a stored run is of the timeslot instance starting at start."""
+        ran_start = dt_util.parse_datetime(run["start"])
+        return run["slot"] == slot and ran_start is not None and abs(ran_start - start) < SAME_INSTANCE
+
+    @callback
+    def async_get_ran(self, schedule_id: str, slot: int, start: datetime.datetime):
+        """Get the queues that ran in a timeslot instance; None when no run of the schedule is known."""
+        run = self.runs.get(schedule_id)
+        if run is None:
+            return None
+        return run["queues"] if self._is_instance(run, slot, start) else []
+
+    async def async_set_ran(self, schedule_id: str, slot: int, start: datetime.datetime, queue: str) -> None:
+        """Store that a queue ran in a timeslot instance, saved at once so that a power cut keeps it."""
+        run = self.runs.get(schedule_id)
+        if run is None or not self._is_instance(run, slot, start):
+            run = {"slot": slot, "start": start.isoformat(), "queues": []}
+            self.runs[schedule_id] = run
+        if queue in run["queues"]:
+            return
+        run["queues"].append(queue)
+        await self._store.async_save({"runs": self.runs})
+
+    @callback
+    def async_forget(self, schedule_id: str) -> None:
+        """Remove the run of a deleted schedule."""
+        if self.runs.pop(schedule_id, None) is not None:
+            self._store.async_delay_save(lambda: {"runs": self.runs}, SAVE_DELAY)
+
+    async def async_delete(self) -> None:
+        """Delete the runs."""
+        self.runs = {}
+        await self._store.async_remove()
+
+
+@bind_hass
+async def async_get_run_registry(hass: HomeAssistant) -> RunStorage:
+    """Return the run storage instance."""
+    task = hass.data.get(DATA_RUN_REGISTRY)
+
+    if task is None:
+
+        async def _load_reg() -> RunStorage:
+            registry = RunStorage(hass)
+            await registry.async_load()
+            return registry
+
+        task = hass.data[DATA_RUN_REGISTRY] = hass.async_create_task(_load_reg())
+
+    return cast(RunStorage, await task)
+
 
 @bind_hass
 async def async_get_registry(hass: HomeAssistant) -> ScheduleStorage:

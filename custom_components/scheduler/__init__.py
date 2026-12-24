@@ -31,7 +31,7 @@ from homeassistant.helpers.event import (
 )
 
 from . import const
-from .store import async_get_registry, replace_entity_id
+from .store import async_get_registry, async_get_run_registry, replace_entity_id
 from .websockets import async_register_websockets
 
 _LOGGER = logging.getLogger(__name__)
@@ -46,7 +46,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
     """Set up Scheduler integration from a config entry."""
     session = async_get_clientsession(hass)
     store = await async_get_registry(hass)
-    coordinator = SchedulerCoordinator(hass, session, entry, store)
+    runs = await async_get_run_registry(hass)
+    coordinator = SchedulerCoordinator(hass, session, entry, store, runs)
 
     device_registry = dr.async_get(hass)
     device_registry.async_get_or_create(
@@ -226,11 +227,12 @@ async def async_remove_entry(hass, entry):
 class SchedulerCoordinator(DataUpdateCoordinator):
     """Define an object to hold scheduler data."""
 
-    def __init__(self, hass, session, entry, store):
+    def __init__(self, hass, session, entry, store, runs):
         """Initialize."""
         self.id = entry.unique_id
         self.hass = hass
         self.store = store
+        self.runs = runs
         self.state = const.STATE_INIT
         self._workday_tracker = None
         self._workday_timer = None
@@ -357,6 +359,7 @@ class SchedulerCoordinator(DataUpdateCoordinator):
         entity_registry = get_entity_registry(self.hass)
         entity_registry.async_remove(entity.entity_id)
         self.store.async_delete_schedule(schedule_id)
+        self.runs.async_forget(schedule_id)
         self.async_assign_tags_to_schedule(schedule_id, None)
         self.hass.data[const.DOMAIN]["schedules"].pop(schedule_id, None)
         async_dispatcher_send(self.hass, const.EVENT_ITEM_REMOVED, schedule_id)
@@ -373,6 +376,7 @@ class SchedulerCoordinator(DataUpdateCoordinator):
 
     async def async_delete_config(self):
         await self.store.async_delete()
+        await self.runs.async_delete()
 
     def async_get_tags(self):
         """fetch a list of tags (websocket API hook)"""

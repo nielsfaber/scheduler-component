@@ -132,6 +132,7 @@ class ScheduleEntity(ToggleEntity):
         self._next_entries = []
         self._current_slot = None
         self._init = True
+        self._created = True
         self._tags = []
 
         self._listeners = [
@@ -168,6 +169,7 @@ class ScheduleEntity(ToggleEntity):
             self._state = STATE_OFF
 
         self._init = True  # trigger actions of starting timeslot
+        self._created = False
 
         if self.hass is None:
             return
@@ -244,16 +246,20 @@ class ScheduleEntity(ToggleEntity):
             # initial startpoint for timer calculated, fire actions if currently overlapping with timeslot
             if self._current_slot is not None and self._state != STATE_OFF:
                 skip_initial_execution = False
-                if self.coordinator.state == const.STATE_INIT and self.coordinator.time_shutdown:
-                    # if the date+time of prior shutdown is known, determine which timeslots are already triggered before
-                    # calculate the next start of timeslot since the time of shutdown, execute only if this is in the past
-                    ts_shutdown = self.coordinator.time_shutdown
-                    now = dt_util.as_local(dt_util.utcnow())
-                    start_time = self.schedule[const.ATTR_TIMESLOTS][self._current_slot][const.ATTR_START]
-                    start_of_timeslot = self._timer_handler.calculate_timestamp(start_time, ts_shutdown)
-                    if start_of_timeslot > now:
-                        skip_initial_execution = True
+                ran = []
+                if self._created:
+                    # the entity is created, at start-up or on a reload: skip what already ran in this timeslot
+                    ran = self._queues_that_ran()
+                    if ran is None:
+                        ran = []
+                        skip_initial_execution = self._ran_before_shutdown()
 
+                if ran:
+                    _LOGGER.debug(
+                        "Schedule {} already ran this timeslot for {}, these are skipped.".format(
+                            self.schedule_id, ", ".join(ran)
+                        )
+                    )
                 if skip_initial_execution:
                     _LOGGER.debug(
                         "Schedule {} was already executed before shutdown, initial timeslot is skipped.".format(
@@ -271,8 +277,11 @@ class ScheduleEntity(ToggleEntity):
                     self.name,
                     self.entity_id,
                     skip_initial_execution,
+                    ran=ran,
+                    on_run=self._run_recorder(),
                 )
             self._init = False
+            self._created = False
 
         if self.hass is None:
             return
@@ -299,6 +308,7 @@ class ScheduleEntity(ToggleEntity):
                     self.schedule[const.ATTR_TIMESLOTS][self._current_slot],
                     self.name,
                     self.entity_id,
+                    on_run=self._run_recorder(),
                 )
 
         @callback
@@ -315,6 +325,36 @@ class ScheduleEntity(ToggleEntity):
 
         self.async_write_ha_state()
         self.hass.bus.async_fire(const.EVENT)
+
+    def _queues_that_ran(self):
+        """queues that already ran in the current timeslot instance, None when no run of the schedule is known"""
+        start = self._timer_handler.current_slot_start
+        if start is None:
+            return None
+        return self.coordinator.runs.async_get_ran(self.schedule_id, self._current_slot, start)
+
+    def _ran_before_shutdown(self):
+        """whether the current timeslot started before the prior shutdown"""
+        if self.coordinator.state != const.STATE_INIT or not self.coordinator.time_shutdown:
+            return False
+        # calculate the next start of timeslot since the time of shutdown, it already ran if this is in the future
+        ts_shutdown = self.coordinator.time_shutdown
+        now = dt_util.as_local(dt_util.utcnow())
+        start_time = self.schedule[const.ATTR_TIMESLOTS][self._current_slot][const.ATTR_START]
+        start_of_timeslot = self._timer_handler.calculate_timestamp(start_time, ts_shutdown)
+        return start_of_timeslot > now
+
+    def _run_recorder(self):
+        """store each queue that starts executing in the current timeslot instance"""
+        slot = self._current_slot
+        start = self._timer_handler.current_slot_start
+        if start is None:
+            return None
+
+        async def async_record_run(queue: str):
+            await self.coordinator.runs.async_set_ran(self.schedule_id, slot, start, queue)
+
+        return async_record_run
 
     async def async_cancel_timer(self):
         """cancel timer"""

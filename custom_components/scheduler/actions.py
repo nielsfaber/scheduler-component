@@ -283,8 +283,10 @@ class ActionHandler:
         schedule_entity_id: str,
         skip_initial_execution=False,
         parent_context: Context | None = None,
+        ran=(),
+        on_run=None,
     ):
-        """add new actions to queue"""
+        """add new actions to queue, skipping the initial execution of the queues in ran; on_run is awaited with the key of each queue that starts executing"""
         await self.async_empty_queue()
 
         conditions = data[CONF_CONDITIONS]
@@ -314,12 +316,14 @@ class ActionHandler:
                     condition_type,
                     track_conditions,
                     execution,
+                    entity,
+                    on_run,
                 )
 
             self._queues[entity].add_action(action)
 
-        for queue in self._queues.copy().values():
-            await queue.async_start(skip_initial_execution)
+        for entity, queue in self._queues.copy().items():
+            await queue.async_start(skip_initial_execution or entity in ran)
 
     async def async_cleanup_queues(self, id: str = None):
         """remove all objects from queue which have no remaining tasks"""
@@ -380,10 +384,14 @@ class ActionQueue:
         condition_type: str,
         track_conditions: bool,
         execution: ActionExecution,
+        key: str = None,
+        on_run=None,
     ):
         """create a new action queue"""
         self.hass = hass
         self.id = id
+        self._key = key
+        self._on_run = on_run
         self._timer = None
         self._action_entities = []
         self._condition_entities = []
@@ -572,6 +580,10 @@ class ActionQueue:
                 # abort all items in queue
                 while len(self._queue):
                     self._queue.pop()
+
+        if task_idx == 0 and len(self._queue) and self._on_run:
+            # stored before the first action, so that one interrupted midway is not run again
+            await self._on_run(self._key)
 
         skip_task = False
 
