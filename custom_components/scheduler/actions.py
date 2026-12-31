@@ -19,16 +19,9 @@ from homeassistant.const import (
     CONF_STATE,
     CONF_ACTION,
     ATTR_NAME,
-)
-from homeassistant.components.climate import (
-    SERVICE_SET_TEMPERATURE,
-    SERVICE_SET_HVAC_MODE,
-    ATTR_HVAC_MODE,
     ATTR_TEMPERATURE,
-    ATTR_TARGET_TEMP_LOW,
-    ATTR_TARGET_TEMP_HIGH,
-    DOMAIN as CLIMATE_DOMAIN,
 )
+from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
 from homeassistant.helpers.event import (
     async_track_state_change_event,
     async_call_later,
@@ -41,6 +34,26 @@ from homeassistant.helpers.dispatcher import (
 
 from . import const
 from .store import ScheduleEntry
+
+try:
+    from homeassistant.components.climate import (
+        ClimateService,
+        ClimateServiceArgument,
+    )
+except ImportError:  # Home Assistant older than 2026.11
+    from homeassistant.components.climate import (
+        SERVICE_SET_TEMPERATURE,
+        SERVICE_SET_HVAC_MODE,
+        ATTR_HVAC_MODE,
+        ATTR_TARGET_TEMP_LOW,
+        ATTR_TARGET_TEMP_HIGH,
+    )
+else:
+    SERVICE_SET_TEMPERATURE = ClimateService.SET_TEMPERATURE
+    SERVICE_SET_HVAC_MODE = ClimateService.SET_HVAC_MODE
+    ATTR_HVAC_MODE = ClimateServiceArgument.HVAC_MODE
+    ATTR_TARGET_TEMP_LOW = ClimateServiceArgument.TARGET_TEMP_LOW
+    ATTR_TARGET_TEMP_HIGH = ClimateServiceArgument.TARGET_TEMP_HIGH
 
 _LOGGER = logging.getLogger(__name__)
 
