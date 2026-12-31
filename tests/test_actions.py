@@ -3,7 +3,7 @@
 from unittest.mock import AsyncMock
 
 from custom_components.scheduler import const
-from custom_components.scheduler.actions import ActionHandler
+from custom_components.scheduler.actions import ActionHandler, parse_service_call
 from custom_components.scheduler.logbook import async_describe_events
 from custom_components.scheduler.switch import async_service_run_action
 import pytest
@@ -13,6 +13,7 @@ from homeassistant.const import (
     ATTR_NAME,
     ATTR_SERVICE_DATA,
     CONF_ACTION,
+    CONF_SERVICE_DATA,
 )
 from homeassistant.core import Context, ServiceCall
 
@@ -218,3 +219,22 @@ def test_logbook_descriptor_uses_schedule_name_and_safe_source():
         "entity_id": "switch.schedule_276b13",
         "context_id": "context-id",
     }
+
+
+def test_climate_temperature_with_hvac_mode_is_split_in_two_calls():
+    """The HVAC mode is set first, then the temperature setpoint."""
+    calls = parse_service_call(
+        {
+            CONF_ACTION: "climate.set_temperature",
+            ATTR_ENTITY_ID: "climate.test",
+            ATTR_SERVICE_DATA: {"hvac_mode": "heat", "temperature": 20},
+        }
+    )
+
+    assert [call[CONF_ACTION] for call in calls] == [
+        "climate.set_hvac_mode",
+        "wait_state_change",
+        "climate.set_temperature",
+    ]
+    assert calls[0][CONF_SERVICE_DATA] == {"hvac_mode": "heat"}
+    assert calls[2][CONF_SERVICE_DATA] == {"temperature": 20}
